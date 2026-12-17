@@ -2609,7 +2609,12 @@
         return pcParts.some((part) => p[part.key] < 3 && year() >= part.unlock[p[part.key] + 1]);
       }
       function engineCanModuleUpgrade(en) {
-        return !!en?.own && engineModules.some((m) => (en.modules?.[m.key] || 0) < 3 && !S.jobs.some((j) => j.type === "engineModule" && j.engineId === en.id && j.module === m.key));
+        return !!en?.own && engineModules.some((m) => {
+          let level = en.modules?.[m.key] || 0;
+          return level < 3 &&
+            !S.jobs.some((j) => j.type === "engineModule" && j.engineId === en.id && j.module === m.key) &&
+            !engineModuleResearchReason(m, level + 1);
+        });
       }
       function engineModuleSpeed(en) {
         return 1 + ((en?.modules?.tools || 0) * 0.025);
@@ -2617,6 +2622,13 @@
       function engineModuleQuality(en, phase) {
         if (!en) return 0;
         return sum(engineModules, (m) => m.phases.includes(phase) ? (en.modules?.[m.key] || 0) * m.quality : 0);
+      }
+      function engineModuleResearchTrack(module) {
+        return ({ render: 2, physics: 6, tools: 0, network: 7 })[module.key] ?? 0;
+      }
+      function engineModuleResearchReason(module, nextLevel) {
+        let track = engineModuleResearchTrack(module);
+        return S.tech[track] < nextLevel ? "يتطلب بحث " + tracks[track] + " المستوى " + nextLevel : "";
       }
       phases.push(...list("اختبار الأجهزة|دمج المحتوى|اختبار الجمهور|اعتماد المنصات|التوزيع|الإطلاق التجاري"));
       phases[11] = "نسخة مرشحة";
@@ -4458,7 +4470,8 @@
             let members = departmentStaff(dept), headcount = departmentHeadcount(dept);
             let vacancies = dept.roles.filter((role) => roleHeadcount(role) === 0).length;
             return detail(
-              dept.name + " • " + headcount + " موظف • " + vacancies + " شواغر",
+              dept.name + " • " + headcount + " موظف • " + vacancies + " شواغر • رواتب " + amt(sum(members, wages)) +
+                " • متوسط المستوى " + (members.length ? round(avg(members, employeeLevel)) : 0) + "/5",
               map(dept.roles, (role) => {
                 let team = roleStaff(role);
                 return detail(
@@ -4616,7 +4629,10 @@
                   ? box(
                       p("الحد المفتوح حاليًا • مستوى " + engineLevelLimit() + (engineUpgradeReason(e) ? " • " + engineUpgradeReason(e) : "")) +
                         h("وحدات المحرك") +
-                        map(engineModules, (m) => row(m.name, tag("مستوى " + (e.modules?.[m.key] || 0)))) +
+                        map(engineModules, (m) => {
+                          let level = e.modules?.[m.key] || 0, reason = level < 3 ? engineModuleResearchReason(m, level + 1) : "";
+                          return row(m.name, tag("مستوى " + level + (reason ? " • " + reason : " • متاح للتطوير")));
+                        }) +
                         actions(
                           btn("تحسين المستوى الأساسي", "improve:" + e.id, "small", !!engineUpgradeReason(e)),
                           btn("تطوير وحدة متخصصة", "engineModule:" + e.id, "primary", !engineCanModuleUpgrade(e)),
@@ -4679,14 +4695,24 @@
         ensure(en && en.own, "يمكن تطوير المحركات الداخلية فقط");
         let a = free().filter((e) => [0, 11].includes(core(e)));
         ensure(a.length, "تحتاج مبرمجًا أو باحثًا متاحًا");
-        let options = engineModules.filter((m) => (en.modules?.[m.key] || 0) < 3 && !S.jobs.some((j) => j.type === "engineModule" && j.engineId === en.id && j.module === m.key)).map((m) => [m.key, m.name + " • المستوى " + (en.modules?.[m.key] || 0) + " ← " + ((en.modules?.[m.key] || 0) + 1)]);
-        ensure(options.length, "وصلت جميع وحدات المحرك إلى المستوى الأقصى");
+        let available = engineModules.filter((m) => {
+          let level = en.modules?.[m.key] || 0;
+          return level < 3 && !S.jobs.some((j) => j.type === "engineModule" && j.engineId === en.id && j.module === m.key) &&
+            !engineModuleResearchReason(m, level + 1);
+        });
+        let locked = engineModules.filter((m) => {
+          let level = en.modules?.[m.key] || 0;
+          return level < 3 && engineModuleResearchReason(m, level + 1);
+        });
+        let options = available.map((m) => [m.key, m.name + " • المستوى " + (en.modules?.[m.key] || 0) + " ← " + ((en.modules?.[m.key] || 0) + 1)]);
+        ensure(options.length, "لا توجد وحدة متاحة. أكمل البحث المرتبط بكل وحدة لفتح تطويرها.");
         sheet(
           "تطوير وحدة محرك • " + esc(en.name),
           form(
             "engineModule:" + en.id,
-            sel("الوحدة المتخصصة", "module", options) + staffSelect(a) +
-              p("أدوات الإنتاج ترفع سرعة جميع مراحل التطوير، والوحدات الأخرى تحسن مراحلها المتخصصة."),
+            sel("الوحدة المتخصصة • المتاحة حسب الأبحاث", "module", options) + staffSelect(a) +
+              p("أدوات الإنتاج ترفع سرعة جميع مراحل التطوير، والوحدات الأخرى تحسن مراحلها المتخصصة.") +
+              (locked.length ? p("وحدات تنتظر البحث: " + locked.map((m) => m.name + " • " + engineModuleResearchReason(m, (en.modules?.[m.key] || 0) + 1)).join(" | ")) : ""),
             "بدء تطوير الوحدة",
           ),
         );
@@ -5965,6 +5991,7 @@
             ensure(!S.jobs.some((j) => j.type === "engineModule" && j.engineId === engine.id && j.module === module.key), "هذه الوحدة قيد التطوير بالفعل");
             let level = engine.modules?.[module.key] || 0;
             ensure(level < 3, "وصلت الوحدة إلى المستوى الأقصى");
+            ensure(!engineModuleResearchReason(module, level + 1), engineModuleResearchReason(module, level + 1));
             let cost = round(3200 * (level + 1) ** 1.35 * inflation() * Math.sqrt(scale()));
             task("engineModule", engine.name + " • " + module.name, cost, 6 + level * 4, e, { engineId: engine.id, module: module.key });
             page = "chip";
@@ -6873,7 +6900,7 @@
                         )
                       : p("0 مرشح حاليًا لهذا التخصص. حدّث السوق أو جرّب استقطاب النخبة."),
                   );
-                }) + btn("استقطاب لهذا القسم", "hireDept:" + dept.id, "full"),
+                }) + btn("عرض مرشحي القسم", "hireDept:" + dept.id, "full"),
               );
             }),
         );
