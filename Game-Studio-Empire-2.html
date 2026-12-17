@@ -2837,9 +2837,9 @@
             }
             let locked = !!reason;
             option.disabled = locked && !option.selected;
-            option.textContent = (option.dataset.label || option.textContent.replace(/\\s*🔒.*$/, "")) + (locked ? " 🔒 " + reason : "");
+            option.textContent = (option.dataset.label || option.textContent.replace(/\s*🔒.*$/, "")) + (locked ? " 🔒 " + reason : "");
             option.dataset.locked = locked ? "1" : "0";
-            if (option.selected && locked) issues.push(reason);
+            if (option.selected && locked && key !== "level") issues.push(reason);
           }
         }
         let device = find(S.platforms, +o.platform), engine = find(S.engines, +o.engine);
@@ -5973,7 +5973,6 @@
           row("الفريق " + selected + " من " + team, tag("مطلوب مستوى " + spec.need)) +
           row("الجهاز " + device.level, tag("المحرك " + engine.level)) +
           bar((100 * selected) / team) +
-          (device.level < spec.need || engine.level < spec.need ? p('<span class="lockHint">🔒 اختر جهازًا ومحركًا بالمستوى المطلوب.</span>') : "") +
           row("رصيد بعد المدة", cash(S.cash - Number(o.budget) - (fixed() * Number(o.duration)) / 4 - batch)) +
           p("قبل الإيرادات والمنح. عدد العاملين وخبرتهم يغيّران مدة الإنتاج.") +
           btn("تطبيق المدة والميزانية المقترحة", "recommend", "full small")
