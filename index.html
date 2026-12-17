@@ -2517,6 +2517,13 @@
         let p = workstationOf(e);
         return "CPU " + p.cpu + " • GPU " + p.gpu + " • RAM " + p.ram + " • شاشة " + p.monitor;
       }
+      function workstationCanUpgrade(e) {
+        let p = workstationOf(e);
+        return pcParts.some((part) => p[part.key] < 3 && year() >= part.unlock[p[part.key] + 1]);
+      }
+      function engineCanModuleUpgrade(en) {
+        return !!en?.own && engineModules.some((m) => (en.modules?.[m.key] || 0) < 3 && !S.jobs.some((j) => j.type === "engineModule" && j.engineId === en.id && j.module === m.key));
+      }
       function engineModuleSpeed(en) {
         return 1 + ((en?.modules?.tools || 0) * 0.025);
       }
@@ -4314,7 +4321,7 @@
                   p(roles[e.role] + " • " + esc(find(S.branches, e.b).name)) +
                   p(workstationLabel(e)) +
                   "</div></div>",
-                actions(btn("إدارة", "person:" + e.id, "small"), btn("محطة العمل", "workstation:" + e.id, "small", !!e.job)),
+                actions(btn("إدارة", "person:" + e.id, "small"), btn("محطة العمل", "workstation:" + e.id, "small", !!e.job || !workstationCanUpgrade(e))),
               ) +
                 row(
                   p("مهارة " + round(e.skill) + " • معنويات " + round(e.mood)),
@@ -4330,7 +4337,7 @@
         sheet(
           e.name,
           workerPanel(e) +
-            box(h("محطة العمل") + p(workstationLabel(e) + " • أداء " + round((workstationBoost(e) - 1) * 100) + "%") + btn("تخصيص وترقية الجهاز", "workstation:" + e.id, "full", !!e.job)) +
+            box(h("محطة العمل") + p(workstationLabel(e) + " • أداء " + round((workstationBoost(e) - 1) * 100) + "%") + btn("تخصيص وترقية الجهاز", "workstation:" + e.id, "full", !!e.job || !workstationCanUpgrade(e))) +
             p(
               labelRole(e) +
                 " • " +
@@ -4469,7 +4476,7 @@
                         map(engineModules, (m) => row(m.name, tag("مستوى " + (e.modules?.[m.key] || 0)))) +
                         actions(
                           btn("تحسين المستوى الأساسي", "improve:" + e.id),
-                          btn("تطوير وحدة متخصصة", "engineModule:" + e.id, "primary"),
+                          btn("تطوير وحدة متخصصة", "engineModule:" + e.id, "primary", !engineCanModuleUpgrade(e)),
                           btn(e.open ? "أوقف الترخيص" : "بع التراخيص", "open:" + e.id),
                         ),
                     )
@@ -4482,6 +4489,7 @@
       function workstationForm(e) {
         ensure(e && !e.job, "أنه المشروع الحالي قبل ترقية محطة العمل");
         let pc = workstationOf(e);
+        ensure(workstationCanUpgrade(e), "ستتوفر ترقيات جديدة لمحطات العمل مع تقدم السنوات");
         sheet(
           "تجهيز محطة العمل • " + esc(e.name),
           form(
@@ -4507,7 +4515,7 @@
                 row(h(esc(e.name) + (workCount(e) > 1 ? " × " + workCount(e) : "")), tag("محطة عمل")) +
                   p(roles[e.role] + " • " + esc(find(S.branches, e.b)?.name || "")) +
                   p(workstationLabel(e) + " • تعزيز السرعة " + round((workstationBoost(e) - 1) * 100) + "%") +
-                  btn(e.job ? "مشغول بمشروع" : "تخصيص وترقية", "workstation:" + e.id, "small", !!e.job),
+                  btn(e.job ? "مشغول بمشروع" : workstationCanUpgrade(e) ? "تخصيص وترقية" : "ترقيات لاحقًا", "workstation:" + e.id, "small", !!e.job || !workstationCanUpgrade(e)),
               ),
             ),
         );
@@ -4516,7 +4524,7 @@
         ensure(en && en.own, "يمكن تطوير المحركات الداخلية فقط");
         let a = free().filter((e) => [0, 11].includes(core(e)));
         ensure(a.length, "تحتاج مبرمجًا أو باحثًا متاحًا");
-        let options = engineModules.filter((m) => (en.modules?.[m.key] || 0) < 3).map((m) => [m.key, m.name + " • المستوى " + (en.modules?.[m.key] || 0) + " ← " + ((en.modules?.[m.key] || 0) + 1)]);
+        let options = engineModules.filter((m) => (en.modules?.[m.key] || 0) < 3 && !S.jobs.some((j) => j.type === "engineModule" && j.engineId === en.id && j.module === m.key)).map((m) => [m.key, m.name + " • المستوى " + (en.modules?.[m.key] || 0) + " ← " + ((en.modules?.[m.key] || 0) + 1)]);
         ensure(options.length, "وصلت جميع وحدات المحرك إلى المستوى الأقصى");
         sheet(
           "تطوير وحدة محرك • " + esc(en.name),
@@ -5004,7 +5012,7 @@
       function loadState(d) {
         ensure(d, "لا توجد نسخة سليمة");
         stop();
-        S = d;
+        S = migrateV4(setup2(d));
         page = "home";
         scrollTo(0, 0);
         sync();
@@ -5780,6 +5788,7 @@
           case "engineModule": {
             let engine = find(S.engines, i), module = engineModules.find((m) => m.key === o.module);
             ensure(engine && engine.own && module, "اختر محركًا ووحدة صالحة");
+            ensure(!S.jobs.some((j) => j.type === "engineModule" && j.engineId === engine.id && j.module === module.key), "هذه الوحدة قيد التطوير بالفعل");
             let level = engine.modules?.[module.key] || 0;
             ensure(level < 3, "وصلت الوحدة إلى المستوى الأقصى");
             let cost = round(3200 * (level + 1) ** 1.35 * inflation() * Math.sqrt(scale()));
