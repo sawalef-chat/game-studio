@@ -1246,13 +1246,13 @@
         if (j.type === "research") S.tech[j.track]++;
         if (j.type === "engine") {
           let en = j.up && find(S.engines, j.up);
-          if (en) en.level++;
+          if (en) en.level = j.targetLevel || en.level + 1;
           else
             S.engines.push({
               id: id(),
               name: j.name,
               own: true,
-              level: 2 + S.tech[1],
+              level: j.targetLevel || engineLevelLimit(),
               fee: 0,
               open: false,
               income: 0,
@@ -2518,6 +2518,23 @@
       function employeeLevelTag(e) {
         return tag("المستوى " + employeeLevel(e) + " • " + employeeLevelName(e));
       }
+      function deviceLevelLimit() {
+        return Math.max(1, 1 + S.tech[5] + era());
+      }
+      function engineLevelLimit() {
+        return Math.max(2, 2 + S.tech[1] + era());
+      }
+      function deviceResearchRequired(level) {
+        return Math.max(1, level - 1 - era());
+      }
+      function engineResearchRequired(level) {
+        return Math.max(0, level - 2 - era());
+      }
+      function engineUpgradeReason(en) {
+        if (!en || !en.own || en.level < engineLevelLimit()) return "";
+        let next = en.level + 1, required = engineResearchRequired(next);
+        return "أكمل بحث البرمجة والمحركات إلى المستوى " + required + " لفتح المحرك " + next;
+      }
       const pcParts = [
           { key: "cpu", label: "المعالج CPU", names: ["أساسي", "متوسط", "احترافي", "محطة عمل"], prices: [0, 1500, 4300, 10800], unlock: [1980, 1985, 1993, 2004] },
           { key: "gpu", label: "كرت الشاشة GPU", names: ["مدمج", "Gaming", "احترافي", "Render Pro"], prices: [0, 1700, 4900, 12400], unlock: [1980, 1987, 1997, 2007] },
@@ -3012,7 +3029,7 @@
               let [, track, value] = key.split(":");
               reason = gameLockReason(+track, +value, o);
             } else if (key === "level" && Number(option.dataset.level) < spec.need) {
-              reason = "يتطلب مستوى " + spec.need;
+              reason = (select.name === "platform" ? "الجهاز" : "المحرك") + " مستوى " + option.dataset.level + " • المطلوب " + spec.need;
             }
             let locked = !!reason;
             option.disabled = locked && !option.selected;
@@ -3022,13 +3039,12 @@
           }
         }
         let device = find(S.platforms, +o.platform), engine = find(S.engines, +o.engine);
-        if (device && device.level < spec.need) issues.push("الجهاز يحتاج مستوى " + spec.need);
-        if (engine && engine.level < spec.need) issues.push("المحرك يحتاج مستوى " + spec.need);
+        issues.push(...projectCompatibilityIssues(spec, device, engine));
         issues = [...new Set(issues)];
         let status = $("gameCompatibility");
         if (status) status.innerHTML = issues.length
           ? '<small class="lockHint">🔒 ' + issues.join(" • ") + '</small>'
-          : '<small class="compatibleHint">✓ التقنيات والجهاز والمحرك متوافقة</small>';
+          : '<small class="compatibleHint">✓ متوافق • الجهاز مستوى ' + (device?.level || 0) + ' • المحرك مستوى ' + (engine?.level || 0) + ' • المطلوب ' + spec.need + '</small>';
         let submit = f.querySelector("button.primary");
         if (submit) submit.disabled = issues.length > 0;
       }
@@ -3059,6 +3075,26 @@
         f.need = 1 + Math.floor((f.detail * 2 + f.world + f.visual + f.voice + (f.view > 1 ? 2 : 0)) / 3);
         return f;
       }
+      function projectCompatibilityIssues(spec, device, engine) {
+        let issues = [];
+        if (device && device.level < spec.need) {
+          let research = deviceResearchRequired(spec.need);
+          let next = device.owner === 0
+            ? S.tech[5] < research
+              ? " • ابحث في الأجهزة إلى المستوى " + research
+              : " • صمّم جهازًا جديدًا بعد البحث"
+            : " • اختر جهازًا أعلى مستوى أو خفّض إعدادات المشروع";
+          issues.push("الجهاز المحدد " + device.name + " مستواه " + device.level + " والمطلوب " + spec.need + next);
+        }
+        if (engine && engine.level < spec.need) {
+          let research = engineResearchRequired(spec.need);
+          let next = engine.own && S.tech[1] < research
+            ? " • ابحث في البرمجة والمحركات إلى المستوى " + research
+            : " • طوّر المحرك أو اختر محركًا أعلى مستوى";
+          issues.push("المحرك المحدد " + engine.name + " مستواه " + engine.level + " والمطلوب " + spec.need + next);
+        }
+        return issues;
+      }
       const printCost = () => Math.max(2, round((4 * inflation()) / (1 + era() * 0.56))),
         paper = (o) => +o.deal === 0 && +o.model !== 3,
         planned = (o, f) => round(quote(+o.size, +o.kind) * (1 + f.load * 0.047)),
@@ -3088,8 +3124,8 @@
         ensure(f.detail < 2 || S.tech[2] >= 2, "التفاصيل العالية تحتاج الجيل الثاني من الرسوم");
         ensure(f.visual < 2 || S.tech[2] >= 3, "الواقعية تحتاج الجيل الثالث من الرسوم");
         ensure(f.world < 2 || S.tech[0] >= 1, "طوّر أدوات الإنتاج للعالم المفتوح");
-        ensure(p.level >= f.need, "مستوى الجهاز غير كافٍ • المطلوب " + f.need);
-        ensure(eng && eng.level >= f.need, "مستوى المحرك غير كافٍ • المطلوب " + f.need);
+        let compatibility = projectCompatibilityIssues(f, p, eng);
+        ensure(!compatibility.length, compatibility.join(" • "));
         ensure(f.mode < 3 || (S.tech[7] >= 2 && S.tech[9] >= 1), "العوالم المستمرة تحتاج الشبكات 2 والسحابة 1");
         ensure(
           persons(team) >= Math.ceil(needs[o.size] * 0.28),
@@ -4213,14 +4249,16 @@
                 sel("الجمهور", "age", ages),
               ) +
               sel(
-                "المنصة المرخّصة",
+                "المنصة المرخّصة • الأعلى مستوى أولًا",
                 "platform",
-                a.map((p) => [p.id, p.name + " • " + pct(share(p) * 100), false, "", p.level, "level"]),
+                a.slice().sort((x, y) => y.level - x.level || y.power - x.power)
+                  .map((p) => [p.id, p.name + " • مستوى " + p.level + " • يدعم حتى " + p.level, false, "", p.level, "level"]),
               ) +
               sel(
-                "المحرك",
+                "المحرك • الأعلى مستوى أولًا",
                 "engine",
-                S.engines.map((e) => [e.id, e.name + " • مستوى " + e.level, false, "", e.level, "level"]),
+                S.engines.slice().sort((x, y) => y.level - x.level)
+                  .map((e) => [e.id, e.name + " • مستوى " + e.level + " • يدعم حتى " + e.level, false, "", e.level, "level"]),
               ) +
               '<div id="gameCompatibility" class="lockHint" aria-live="polite"></div>' +
               grid(sel("الحجم", "size", sizes), sel("الأسلوب", "method", methods)) +
@@ -6452,7 +6490,7 @@
           row(h("تقدير الإنتاج"), tag(weeks + " أسبوعًا")) +
           p("يوصى بميزانية " + amt(target) + " • الطباعة " + amt(batch)) +
           row("الفريق " + selected + " من " + team, tag("مطلوب مستوى " + spec.need)) +
-          row("الجهاز " + device.level, tag("المحرك " + engine.level)) +
+          row("الجهاز " + device.level + " / " + spec.need, tag("المحرك " + engine.level + " / " + spec.need)) +
           bar((100 * selected) / team) +
           row("رصيد بعد المدة", cash(S.cash - Number(o.budget) - (fixed() * Number(o.duration)) / 4 - batch)) +
           p("قبل الإيرادات والمنح. عدد العاملين وخبرتهم يغيّران مدة الإنتاج.") +
