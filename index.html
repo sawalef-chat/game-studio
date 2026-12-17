@@ -723,7 +723,7 @@
         }
       }
       .studio { position:relative; overflow:hidden; border:1px solid #4e4266; border-radius:18px; background:#15182b; isolation:isolate; }
-      .studio canvas { width:100%; aspect-ratio:320 / 260; height:auto; image-rendering:pixelated; transform-origin:center center; transition:transform .14s ease; cursor:crosshair; touch-action:pan-y; }
+      .studio canvas { width:100%; aspect-ratio:320 / 300; height:auto; image-rendering:pixelated; transform-origin:center center; transition:transform .14s ease; cursor:crosshair; touch-action:pan-y; }
       .studio-controls { position:absolute; inset:8px 8px auto; display:flex; align-items:flex-start; justify-content:space-between; gap:6px; z-index:2; pointer-events:none; }
       .studio-controls .row { gap:4px; pointer-events:auto; }
       .studio-controls button { min-height:31px; padding:4px 9px; font-size:12px; background:#11172be8; border:1px solid #7782a477; box-shadow:0 2px 8px #0005; }
@@ -1246,13 +1246,13 @@
         if (j.type === "research") S.tech[j.track]++;
         if (j.type === "engine") {
           let en = j.up && find(S.engines, j.up);
-          if (en) en.level++;
+          if (en) en.level = j.targetLevel || en.level + 1;
           else
             S.engines.push({
               id: id(),
               name: j.name,
               own: true,
-              level: 2 + S.tech[1],
+              level: j.targetLevel || engineLevelLimit(),
               fee: 0,
               open: false,
               income: 0,
@@ -1358,7 +1358,7 @@
               ),
             ) +
             (k === 6 && S.depts.includes(7) ? 10 : 0);
-        q += teamBonus(j, k, a) + avg(a, workstationQuality) + engineModuleQuality(engine, k);
+        q += teamBonus(j, k, a) + avg(a, (e) => workstationQuality(e, k)) + engineModuleQuality(engine, k);
         if (k === 5) q += j.sound || 0;
         if (k === 2 && plus) j.fast += 0.14;
         if (k >= 2 && k <= 7)
@@ -2485,6 +2485,56 @@
         persons = (a) => sum(a, workCount),
         crew = () => persons(S.staff),
         wages = (e) => e.pay * workCount(e);
+      const staffDepartments = [
+        { id: 0, name: "البرمجة والمحركات والأجهزة", roles: [0, 10, 11, 16, 18, 23, 25, 31, 32] },
+        { id: 1, name: "تصميم الألعاب وتجربة اللعب", roles: [1, 12, 14, 28, 33] },
+        { id: 2, name: "الفن والرسوم والتحريك", roles: [2, 3, 13, 20, 24, 26, 34] },
+        { id: 3, name: "الصوت والموسيقى", roles: [4, 15, 27] },
+        { id: 4, name: "الذكاء والجودة والتحليل", roles: [5, 6, 9, 17, 19, 22, 35] },
+        { id: 5, name: "الإدارة والتسويق والعلاقات", roles: [7, 8, 21, 29, 30] },
+      ];
+      function departmentStaff(dept, list = S.staff) {
+        return list.filter((e) => dept.roles.includes(e.role));
+      }
+      function roleStaff(role, list = S.staff) {
+        return list.filter((e) => e.role === role);
+      }
+      function departmentHeadcount(dept, list = S.staff) {
+        return persons(departmentStaff(dept, list));
+      }
+      function roleHeadcount(role, list = S.staff) {
+        return persons(roleStaff(role, list));
+      }
+      function employeeScore(e) {
+        return round([e.skill, e.speed, e.art, e.eff].reduce((n, v) => n + Number(v || 0), 0) / 4);
+      }
+      function employeeLevel(e) {
+        let score = employeeScore(e);
+        return score >= 90 ? 5 : score >= 80 ? 4 : score >= 68 ? 3 : score >= 55 ? 2 : 1;
+      }
+      function employeeLevelName(e) {
+        return ["", "مبتدئ", "مساعد", "متوسط", "خبير", "نخبة"][employeeLevel(e)];
+      }
+      function employeeLevelTag(e) {
+        return tag("المستوى " + employeeLevel(e) + " • " + employeeLevelName(e));
+      }
+      function deviceLevelLimit() {
+        return Math.max(1, 1 + S.tech[5] + era());
+      }
+      function engineLevelLimit() {
+        return Math.max(2, 2 + S.tech[1] + era());
+      }
+      function deviceResearchRequired(level) {
+        return Math.max(1, level - 1 - era());
+      }
+      function engineResearchRequired(level) {
+        return Math.max(0, level - 2 - era());
+      }
+      function engineUpgradeReason(en) {
+        if (!en || !en.own || en.level < engineLevelLimit()) return "";
+        let next = en.level + 1, required = engineResearchRequired(next);
+        return "أكمل بحث البرمجة والمحركات إلى المستوى " + required + " لفتح المحرك " + next;
+      }
       const pcParts = [
           { key: "cpu", label: "المعالج CPU", names: ["أساسي", "متوسط", "احترافي", "محطة عمل"], prices: [0, 1500, 4300, 10800], unlock: [1980, 1985, 1993, 2004] },
           { key: "gpu", label: "كرت الشاشة GPU", names: ["مدمج", "Gaming", "احترافي", "Render Pro"], prices: [0, 1700, 4900, 12400], unlock: [1980, 1987, 1997, 2007] },
@@ -2501,13 +2551,50 @@
         e.pc ||= { cpu: 0, gpu: 0, ram: 0, monitor: 0 };
         return e.pc;
       }
-      function workstationBoost(e) {
-        let p = workstationOf(e);
-        return 1 + p.cpu * 0.03 + p.gpu * 0.026 + p.ram * 0.02 + p.monitor * 0.008;
+      const workstationProfiles = [
+        { name: "رسوم وتحريك", roles: [1, 8, 12, 14, 21, 22], dept: 0, need: { cpu: 1, gpu: 3, ram: 2, monitor: 3 }, speed: { cpu: 0.012, gpu: 0.034, ram: 0.018, monitor: 0.012 }, phases: [1, 4, 6, 9], quality: { cpu: 0.05, gpu: 0.72, ram: 0.14, monitor: 0.48 } },
+        { name: "برمجة وأنظمة", roles: [0, 2, 5, 6, 10, 11, 13, 16, 19, 23], dept: 1, need: { cpu: 3, gpu: 1, ram: 3, monitor: 1 }, speed: { cpu: 0.034, gpu: 0.012, ram: 0.028, monitor: 0.004 }, phases: [0, 2, 3, 12], quality: { cpu: 0.65, gpu: 0.08, ram: 0.48, monitor: 0.04 } },
+        { name: "شبكات وخوادم", roles: [4, 9, 20], dept: 8, need: { cpu: 2, gpu: 1, ram: 3, monitor: 1 }, speed: { cpu: 0.024, gpu: 0.008, ram: 0.032, monitor: 0.004 }, phases: [7, 13, 14], quality: { cpu: 0.42, gpu: 0.04, ram: 0.64, monitor: 0.03 } },
+        { name: "صوت وموسيقى", roles: [3, 15], dept: 0, need: { cpu: 2, gpu: 1, ram: 2, monitor: 2 }, speed: { cpu: 0.022, gpu: 0.01, ram: 0.022, monitor: 0.009 }, phases: [5], quality: { cpu: 0.4, gpu: 0.06, ram: 0.38, monitor: 0.15 } },
+        { name: "اختبار وضمان جودة", roles: [7], dept: 0, need: { cpu: 2, gpu: 2, ram: 2, monitor: 2 }, speed: { cpu: 0.025, gpu: 0.018, ram: 0.025, monitor: 0.006 }, phases: [8, 9, 15], quality: { cpu: 0.38, gpu: 0.2, ram: 0.44, monitor: 0.08 } },
+        { name: "مكتب عام", roles: [], dept: 0, need: { cpu: 2, gpu: 2, ram: 2, monitor: 2 }, speed: { cpu: 0.02, gpu: 0.02, ram: 0.02, monitor: 0.006 }, phases: [], quality: { cpu: 0.18, gpu: 0.18, ram: 0.18, monitor: 0.08 } },
+      ];
+      function workstationProfile(e) {
+        let role = core(e);
+        return workstationProfiles.find((profile) => profile.roles.includes(role)) || workstationProfiles.at(-1);
       }
-      function workstationQuality(e) {
-        let p = workstationOf(e);
-        return p.gpu * 0.55 + p.monitor * 0.3 + p.ram * 0.12;
+      function workstationFit(e) {
+        let pc = workstationOf(e), need = workstationProfile(e).need;
+        return round(pcParts.reduce((score, part) => score + Math.min(1, pc[part.key] / Math.max(1, need[part.key])), 0) * 25);
+      }
+      function workstationWeakest(e) {
+        let pc = workstationOf(e), need = workstationProfile(e).need;
+        let part = pcParts.slice().sort((a, b) => (need[b.key] - pc[b.key]) - (need[a.key] - pc[a.key]))[0];
+        return part && need[part.key] > pc[part.key] ? part.label : "متوافق مع التخصص";
+      }
+      function workstationRecommendation(e) {
+        let need = workstationProfile(e).need;
+        return pcParts.map((part) => part.label + ": " + part.names[need[part.key]]).join(" • ");
+      }
+      function workstationRecommendedBuild(e) {
+        let pc = workstationOf(e), need = workstationProfile(e).need;
+        return Object.fromEntries(pcParts.map((part) => {
+          let available = part.unlock.reduce((level, unlockYear, index) => year() >= unlockYear ? index : level, 0);
+          return [part.key, Math.max(pc[part.key], Math.min(need[part.key], available))];
+        }));
+      }
+      function workstationAutoCost(e) {
+        return workstationCost(e, workstationRecommendedBuild(e));
+      }
+      function workstationBoost(e) {
+        let pc = workstationOf(e), profile = workstationProfile(e), w = profile.speed;
+        return 1 + pc.cpu * w.cpu + pc.gpu * w.gpu + pc.ram * w.ram + pc.monitor * w.monitor +
+          (S.depts.includes(profile.dept) ? 0.012 : 0);
+      }
+      function workstationQuality(e, phase = 0) {
+        let pc = workstationOf(e), profile = workstationProfile(e);
+        let w = profile.phases.includes(phase) ? profile.quality : { cpu: 0.08, gpu: 0.08, ram: 0.08, monitor: 0.035 };
+        return pc.cpu * w.cpu + pc.gpu * w.gpu + pc.ram * w.ram + pc.monitor * w.monitor;
       }
       function workstationCost(e, next) {
         let p = workstationOf(e);
@@ -2522,7 +2609,12 @@
         return pcParts.some((part) => p[part.key] < 3 && year() >= part.unlock[p[part.key] + 1]);
       }
       function engineCanModuleUpgrade(en) {
-        return !!en?.own && engineModules.some((m) => (en.modules?.[m.key] || 0) < 3 && !S.jobs.some((j) => j.type === "engineModule" && j.engineId === en.id && j.module === m.key));
+        return !!en?.own && engineModules.some((m) => {
+          let level = en.modules?.[m.key] || 0;
+          return level < 3 &&
+            !S.jobs.some((j) => j.type === "engineModule" && j.engineId === en.id && j.module === m.key) &&
+            !engineModuleResearchReason(m, level + 1);
+        });
       }
       function engineModuleSpeed(en) {
         return 1 + ((en?.modules?.tools || 0) * 0.025);
@@ -2530,6 +2622,13 @@
       function engineModuleQuality(en, phase) {
         if (!en) return 0;
         return sum(engineModules, (m) => m.phases.includes(phase) ? (en.modules?.[m.key] || 0) * m.quality : 0);
+      }
+      function engineModuleResearchTrack(module) {
+        return ({ render: 2, physics: 6, tools: 0, network: 7 })[module.key] ?? 0;
+      }
+      function engineModuleResearchReason(module, nextLevel) {
+        let track = engineModuleResearchTrack(module);
+        return S.tech[track] < nextLevel ? "يتطلب بحث " + tracks[track] + " المستوى " + nextLevel : "";
       }
       phases.push(...list("اختبار الأجهزة|دمج المحتوى|اختبار الجمهور|اعتماد المنصات|التوزيع|الإطلاق التجاري"));
       phases[11] = "نسخة مرشحة";
@@ -2719,6 +2818,23 @@
           e.pay = round(((e.pay * wealth[S.hq] * inflation()) / Math.sqrt(scale())) * (0.95 + (i % 4) * 0.06));
           return e;
         });
+      }
+      function eliteIntake() {
+        S.pool = (S.pool || []).filter((e) => !e.eliteCandidate);
+        for (let i = 0; i < roles.length; i++) {
+          let e = worker(i);
+          initWorker(e);
+          e.skill = 84 + int(15);
+          e.speed = 82 + int(17);
+          e.art = 80 + int(19);
+          e.eff = 82 + int(17);
+          e.potential = 4 + int(2);
+          e.star = true;
+          e.eliteCandidate = true;
+          e.past = "استقطاب نخبة";
+          e.pay = round((240 + e.skill * 9) * wealth[S.hq] * inflation() / Math.sqrt(scale()) * (1.38 + (i % 3) * 0.08));
+          S.pool.push(e);
+        }
       }
       function club(e) {
         return e.job ? find(S.jobs, e.job)?.name || "" : e.rest > S.t ? "إجازة" : "متاح";
@@ -2925,7 +3041,7 @@
               let [, track, value] = key.split(":");
               reason = gameLockReason(+track, +value, o);
             } else if (key === "level" && Number(option.dataset.level) < spec.need) {
-              reason = "يتطلب مستوى " + spec.need;
+              reason = (select.name === "platform" ? "الجهاز" : "المحرك") + " مستوى " + option.dataset.level + " • المطلوب " + spec.need;
             }
             let locked = !!reason;
             option.disabled = locked && !option.selected;
@@ -2935,13 +3051,12 @@
           }
         }
         let device = find(S.platforms, +o.platform), engine = find(S.engines, +o.engine);
-        if (device && device.level < spec.need) issues.push("الجهاز يحتاج مستوى " + spec.need);
-        if (engine && engine.level < spec.need) issues.push("المحرك يحتاج مستوى " + spec.need);
+        issues.push(...projectCompatibilityIssues(spec, device, engine));
         issues = [...new Set(issues)];
         let status = $("gameCompatibility");
         if (status) status.innerHTML = issues.length
           ? '<small class="lockHint">🔒 ' + issues.join(" • ") + '</small>'
-          : '<small class="compatibleHint">✓ التقنيات والجهاز والمحرك متوافقة</small>';
+          : '<small class="compatibleHint">✓ متوافق • الجهاز مستوى ' + (device?.level || 0) + ' • المحرك مستوى ' + (engine?.level || 0) + ' • المطلوب ' + spec.need + '</small>';
         let submit = f.querySelector("button.primary");
         if (submit) submit.disabled = issues.length > 0;
       }
@@ -2972,6 +3087,26 @@
         f.need = 1 + Math.floor((f.detail * 2 + f.world + f.visual + f.voice + (f.view > 1 ? 2 : 0)) / 3);
         return f;
       }
+      function projectCompatibilityIssues(spec, device, engine) {
+        let issues = [];
+        if (device && device.level < spec.need) {
+          let research = deviceResearchRequired(spec.need);
+          let next = device.owner === 0
+            ? S.tech[5] < research
+              ? " • ابحث في الأجهزة إلى المستوى " + research
+              : " • صمّم جهازًا جديدًا بعد البحث"
+            : " • اختر جهازًا أعلى مستوى أو خفّض إعدادات المشروع";
+          issues.push("الجهاز المحدد " + device.name + " مستواه " + device.level + " والمطلوب " + spec.need + next);
+        }
+        if (engine && engine.level < spec.need) {
+          let research = engineResearchRequired(spec.need);
+          let next = engine.own && S.tech[1] < research
+            ? " • ابحث في البرمجة والمحركات إلى المستوى " + research
+            : " • طوّر المحرك أو اختر محركًا أعلى مستوى";
+          issues.push("المحرك المحدد " + engine.name + " مستواه " + engine.level + " والمطلوب " + spec.need + next);
+        }
+        return issues;
+      }
       const printCost = () => Math.max(2, round((4 * inflation()) / (1 + era() * 0.56))),
         paper = (o) => +o.deal === 0 && +o.model !== 3,
         planned = (o, f) => round(quote(+o.size, +o.kind) * (1 + f.load * 0.047)),
@@ -3001,8 +3136,8 @@
         ensure(f.detail < 2 || S.tech[2] >= 2, "التفاصيل العالية تحتاج الجيل الثاني من الرسوم");
         ensure(f.visual < 2 || S.tech[2] >= 3, "الواقعية تحتاج الجيل الثالث من الرسوم");
         ensure(f.world < 2 || S.tech[0] >= 1, "طوّر أدوات الإنتاج للعالم المفتوح");
-        ensure(p.level >= f.need, "مستوى الجهاز غير كافٍ • المطلوب " + f.need);
-        ensure(eng && eng.level >= f.need, "مستوى المحرك غير كافٍ • المطلوب " + f.need);
+        let compatibility = projectCompatibilityIssues(f, p, eng);
+        ensure(!compatibility.length, compatibility.join(" • "));
         ensure(f.mode < 3 || (S.tech[7] >= 2 && S.tech[9] >= 1), "العوالم المستمرة تحتاج الشبكات 2 والسحابة 1");
         ensure(
           persons(team) >= Math.ceil(needs[o.size] * 0.28),
@@ -3377,11 +3512,12 @@
       }
       function makeDevice(o, e) {
         let a = deviceSpec(o);
-        num(o.level, 1, S.tech[5] + era() + 1);
+        num(o.level, 1, Math.max(1, S.tech[5] + era()));
         num(o.price, 50, 3000);
         num(o.ads, 0, 10000000);
         num(a.batch, 10, 2000000);
         ensure(S.tech[5] && core(e) === 10, "يلزم بحث الأجهزة ومهندس أجهزة");
+        ensure(a.level <= deviceLevelLimit(), "لإطلاق جهاز مستوى " + a.level + " أكمل بحث الأجهزة إلى المستوى " + deviceResearchRequired(a.level) + " أو خفّض مواصفات العتاد.");
         task("hardware", nameOf(o.name), a.cost, 26 + a.level * 2, e, {
           level: a.level,
           price: +o.price,
@@ -4126,15 +4262,18 @@
                 sel("الجمهور", "age", ages),
               ) +
               sel(
-                "المنصة المرخّصة",
+                "المنصة المرخّصة • الأعلى مستوى أولًا",
                 "platform",
-                a.map((p) => [p.id, p.name + " • " + pct(share(p) * 100), false, "", p.level, "level"]),
+                a.slice().sort((x, y) => y.level - x.level || y.power - x.power)
+                  .map((p) => [p.id, p.name + " • مستوى " + p.level + " • يدعم حتى " + p.level, false, "", p.level, "level"]),
               ) +
               sel(
-                "المحرك",
+                "المحرك • الأعلى مستوى أولًا",
                 "engine",
-                S.engines.map((e) => [e.id, e.name + " • مستوى " + e.level, false, "", e.level, "level"]),
+                S.engines.slice().sort((x, y) => y.level - x.level)
+                  .map((e) => [e.id, e.name + " • مستوى " + e.level + " • يدعم حتى " + e.level, false, "", e.level, "level"]),
               ) +
+              p("نختار أعلى جهاز ومحرك مستوى متاحين أولًا. مستوى 2 يدعم مشروعًا يحتاج 2 فقط؛ إذا احتاج المشروع 3 فستحتاج جهازًا ومحركًا بمستوى 3، مع أبحاث الأجهزة والبرمجة والمحركات المطلوبة.") +
               '<div id="gameCompatibility" class="lockHint" aria-live="polite"></div>' +
               grid(sel("الحجم", "size", sizes), sel("الأسلوب", "method", methods)) +
               p("التجريبي يرفع تباين الجودة، والمنظّم يقلل الأخطاء.") +
@@ -4302,42 +4441,59 @@
             (!find(S.ips, g.ip).sold ? btn("إصدار من السلسلة", "series:" + g.ip, "primary") : ""),
         );
       }
+      function employeeCard(e) {
+        return box(
+          row(h(esc(e.name) + (workCount(e) > 1 ? " × " + workCount(e) : "")), employeeLevelTag(e)) +
+            p(roles[e.role] + " • " + esc(find(S.branches, e.b)?.name || "الاستوديو الأم")) +
+            p("مهارة " + round(e.skill) + " • سرعة " + round(e.speed) + " • إبداع " + round(e.art) + " • كفاءة " + round(e.eff)) +
+            row(p("الحالة • " + esc(club(e))), amt(wages(e))) +
+            bar(e.mood, e.mood < 50) +
+            actions(
+              btn("إدارة", "person:" + e.id, "small"),
+              btn("محطة العمل", "workstation:" + e.id, "small", !!e.job || !workstationCanUpgrade(e)),
+            ),
+        );
+      }
       function people() {
+        let vacantRoles = staffDepartments.reduce((n, d) => n + d.roles.filter((role) => roleHeadcount(role) === 0).length, 0);
         return (
           card(
             row(
               stat("الفريق", crew() + " / " + capacity()),
-              stat("الرواتب", amt(salary())),
+              stat("الرواتب الشهرية", amt(salary())),
               stat("متاح", persons(free()), "mint"),
-            ) + actions(btn("توظيف", "hire", "primary"), go("office", "الفروع والمقر")),
+            ) +
+              row(stat("الأقسام", staffDepartments.length), stat("التخصصات الشاغرة", vacantRoles, vacantRoles ? "gold" : "mint")) +
+              actions(btn("سوق التوظيف", "hire", "primary"), go("office", "الفروع والمقر")),
           ) +
-          map(S.staff, (e) =>
-            card(
-              row(
-                '<div class="row"><span class="avatar">' +
-                  esc(e.name[0]) +
-                  "</span><div>" +
-                  h(esc(e.name)) +
-                  p(roles[e.role] + " • " + esc(find(S.branches, e.b).name)) +
-                  p(workstationLabel(e)) +
-                  "</div></div>",
-                actions(btn("إدارة", "person:" + e.id, "small"), btn("محطة العمل", "workstation:" + e.id, "small", !!e.job || !workstationCanUpgrade(e))),
-              ) +
-                row(
-                  p("مهارة " + round(e.skill) + " • معنويات " + round(e.mood)),
-                  tag(esc(club(e))),
-                  amt(wages(e)),
-                ) +
-                bar(e.mood, e.mood < 50),
-            ),
-          )
+          head("هيكل الفريق • اختر القسم لعرض موظفيه") +
+          map(staffDepartments, (dept) => {
+            let members = departmentStaff(dept), headcount = departmentHeadcount(dept);
+            let vacancies = dept.roles.filter((role) => roleHeadcount(role) === 0).length;
+            return detail(
+              dept.name + " • " + headcount + " موظف • " + vacancies + " شواغر • رواتب " + amt(sum(members, wages)) +
+                " • متوسط المستوى " + (members.length ? round(avg(members, employeeLevel)) : 0) + "/5",
+              map(dept.roles, (role) => {
+                let team = roleStaff(role);
+                return detail(
+                  roles[role] + " • " + roleHeadcount(role) + " موظف",
+                  team.length ? map(team, employeeCard) : p("0 موظف • هذا التخصص شاغر حاليًا.") +
+                    btn("توظيف هذا التخصص", "hireRole:" + role, "small"),
+                );
+              }) + btn("فتح سوق هذا القسم", "hireDept:" + dept.id, "full"),
+            );
+          })
         );
       }
       function person(e) {
         sheet(
           e.name,
           workerPanel(e) +
-            box(h("محطة العمل") + p(workstationLabel(e) + " • أداء " + round((workstationBoost(e) - 1) * 100) + "%") + btn("تخصيص وترقية الجهاز", "workstation:" + e.id, "full", !!e.job || !workstationCanUpgrade(e))) +
+            box(h("المستوى المهني • " + employeeLevel(e) + " / 5 • " + employeeLevelName(e)) + row("تقييم الموظف", tag(employeeScore(e) + " / 100")) + bar(employeeScore(e)) +
+              p("يرتفع المستوى مع نمو المهارة والسرعة والإبداع والكفاءة.") +
+              p("محطة العمل • " + workstationProfile(e).name + " • " + workstationLabel(e) + " • أداء " + round((workstationBoost(e) - 1) * 100) + "% • توافق " + workstationFit(e) + "%") +
+              p("الأولوية: " + workstationWeakest(e)) +
+              actions(btn("توصية تلقائية • " + money(workstationAutoCost(e)), "workstationAuto:" + e.id, "full", !!e.job || workstationAutoCost(e) <= 0), btn("تخصيص يدوي", "workstation:" + e.id, "full", !!e.job || !workstationCanUpgrade(e)))) +
             p(
               labelRole(e) +
                 " • " +
@@ -4465,17 +4621,21 @@
       function engines() {
         return (
           actions(btn("تطوير محرك", "engine", "primary"), btn("محرك خارجي", "external")) +
-          p("مستوى المحرك يحدد توافقه مع أجيال الأجهزة، ووحداته المتخصصة ترفع جودة الرسوم والفيزياء والشبكات وسرعة أدوات الإنتاج.") +
+          p("مستوى المحرك يحدد أعلى جيل مشروع يمكن تشغيله. الحد المتاح الآن " + engineLevelLimit() + " حسب بحث البرمجة والمحركات " + S.tech[1] + " والسنة. كل وحدة متخصصة مرتبطة بمسار بحث مستقل.") +
           map(S.engines, (e) =>
             card(
               row(h(esc(e.name)), tag("مستوى " + e.level)) +
                 p(e.own ? "عائد الترخيص " + amt(e.income) : "نسبة المبيعات " + pct(e.fee * 100)) +
                 (e.own
                   ? box(
-                      h("وحدات المحرك") +
-                        map(engineModules, (m) => row(m.name, tag("مستوى " + (e.modules?.[m.key] || 0)))) +
+                      p("الحد المفتوح حاليًا • مستوى " + engineLevelLimit() + (engineUpgradeReason(e) ? " • " + engineUpgradeReason(e) : "")) +
+                        h("وحدات المحرك") +
+                        map(engineModules, (m) => {
+                          let level = e.modules?.[m.key] || 0, reason = level < 3 ? engineModuleResearchReason(m, level + 1) : "";
+                          return row(m.name, tag("مستوى " + level + (reason ? " • " + reason : " • متاح للتطوير")));
+                        }) +
                         actions(
-                          btn("تحسين المستوى الأساسي", "improve:" + e.id),
+                          btn("تحسين المستوى الأساسي", "improve:" + e.id, "small", !!engineUpgradeReason(e)),
                           btn("تطوير وحدة متخصصة", "engineModule:" + e.id, "primary", !engineCanModuleUpgrade(e)),
                           btn(e.open ? "أوقف الترخيص" : "بع التراخيص", "open:" + e.id),
                         ),
@@ -4495,6 +4655,11 @@
           form(
             "workstation:" + e.id,
             p("تُجهّز كل أجهزة المجموعة دفعة واحدة. عدد المحطات " + workCount(e) + " • " + workstationLabel(e)) +
+              h("ملاءمة التخصص • " + workstationProfile(e).name) +
+              row("توافق الجهاز الحالي", tag(workstationFit(e) + "%")) +
+              bar(workstationFit(e), workstationFit(e) < 55) +
+              p("أولوية الترقية: " + workstationWeakest(e) + " • التكوين الموصى به: " + workstationRecommendation(e)) +
+              btn("تجهيز تلقائي حسب التخصص • " + money(workstationAutoCost(e)), "workstationAuto:" + e.id, "full", !!e.job || workstationAutoCost(e) <= 0) +
               map(pcParts, (part) => {
                 let choices = part.names.map((name, level) => [level, name + " • " + money(part.prices[level])]).filter(([level]) => level <= pc[part.key] || year() >= part.unlock[level]);
                 return sel(part.label, part.key, choices, pc[part.key]);
@@ -4506,16 +4671,23 @@
       }
       function workstationsView() {
         let upgraded = persons(S.staff.filter((e) => Object.values(workstationOf(e)).some((v) => v > 0)));
+        let averageFit = S.staff.length ? round(avg(S.staff, workstationFit)) : 0;
+        let priority = S.staff.slice().sort((a, b) => workstationFit(a) - workstationFit(b));
         return card(
           head("محطات العمل والتجهيزات", tag(crew() + " محطة مطلوبة")) +
-            grid(stat("أجهزة مطوّرة", upgraded), stat("إجمالي الاستثمار", amt(S.workstations?.invested || 0))) +
-            p("تجهيز كل موظف مرتبط بمكتبه وفرعه. المعالج والذاكرة يسرّعان التطوير، وكرت الشاشة والشاشة يرفعان جودة مراحل الإنتاج.") +
-            map(S.staff, (e) =>
+            grid(stat("أجهزة مطوّرة", upgraded), stat("متوسط توافق التخصص", averageFit + "%"), stat("إجمالي الاستثمار", amt(S.workstations?.invested || 0))) +
+            p("تجهيز كل موظف مرتبط بتخصصه ومكتبه وفرعه. المعالج والذاكرة يسرّعان البرمجة والأنظمة، وكرت الشاشة والشاشة يرفعان جودة الرسوم والتحريك، والذاكرة مهمة للخوادم والاختبار.") +
+            map(priority, (e) =>
               box(
-                row(h(esc(e.name) + (workCount(e) > 1 ? " × " + workCount(e) : "")), tag("محطة عمل")) +
+                row(h(esc(e.name) + (workCount(e) > 1 ? " × " + workCount(e) : "")), tag(workstationProfile(e).name)) +
                   p(roles[e.role] + " • " + esc(find(S.branches, e.b)?.name || "")) +
-                  p(workstationLabel(e) + " • تعزيز السرعة " + round((workstationBoost(e) - 1) * 100) + "%") +
-                  btn(e.job ? "مشغول بمشروع" : workstationCanUpgrade(e) ? "تخصيص وترقية" : "ترقيات لاحقًا", "workstation:" + e.id, "small", !!e.job || !workstationCanUpgrade(e)),
+                  row("توافق التخصص", tag(workstationFit(e) + "%")) +
+                  bar(workstationFit(e), workstationFit(e) < 55) +
+                  p(workstationLabel(e) + " • تعزيز السرعة " + round((workstationBoost(e) - 1) * 100) + "% • الأولوية: " + workstationWeakest(e)) +
+                  actions(
+                    btn("توصية تلقائية • " + money(workstationAutoCost(e)), "workstationAuto:" + e.id, "small", !!e.job || workstationAutoCost(e) <= 0),
+                    btn("تخصيص يدوي", "workstation:" + e.id, "small", !!e.job || !workstationCanUpgrade(e)),
+                  ),
               ),
             ),
         );
@@ -4524,14 +4696,24 @@
         ensure(en && en.own, "يمكن تطوير المحركات الداخلية فقط");
         let a = free().filter((e) => [0, 11].includes(core(e)));
         ensure(a.length, "تحتاج مبرمجًا أو باحثًا متاحًا");
-        let options = engineModules.filter((m) => (en.modules?.[m.key] || 0) < 3 && !S.jobs.some((j) => j.type === "engineModule" && j.engineId === en.id && j.module === m.key)).map((m) => [m.key, m.name + " • المستوى " + (en.modules?.[m.key] || 0) + " ← " + ((en.modules?.[m.key] || 0) + 1)]);
-        ensure(options.length, "وصلت جميع وحدات المحرك إلى المستوى الأقصى");
+        let available = engineModules.filter((m) => {
+          let level = en.modules?.[m.key] || 0;
+          return level < 3 && !S.jobs.some((j) => j.type === "engineModule" && j.engineId === en.id && j.module === m.key) &&
+            !engineModuleResearchReason(m, level + 1);
+        });
+        let locked = engineModules.filter((m) => {
+          let level = en.modules?.[m.key] || 0;
+          return level < 3 && engineModuleResearchReason(m, level + 1);
+        });
+        let options = available.map((m) => [m.key, m.name + " • المستوى " + (en.modules?.[m.key] || 0) + " ← " + ((en.modules?.[m.key] || 0) + 1)]);
+        ensure(options.length, "لا توجد وحدة متاحة. أكمل البحث المرتبط بكل وحدة لفتح تطويرها.");
         sheet(
           "تطوير وحدة محرك • " + esc(en.name),
           form(
             "engineModule:" + en.id,
-            sel("الوحدة المتخصصة", "module", options) + staffSelect(a) +
-              p("أدوات الإنتاج ترفع سرعة جميع مراحل التطوير، والوحدات الأخرى تحسن مراحلها المتخصصة."),
+            sel("الوحدة المتخصصة • المتاحة حسب الأبحاث", "module", options) + staffSelect(a) +
+              p("أدوات الإنتاج ترفع سرعة جميع مراحل التطوير، والوحدات الأخرى تحسن مراحلها المتخصصة.") +
+              (locked.length ? p("وحدات تنتظر البحث: " + locked.map((m) => m.name + " • " + engineModuleResearchReason(m, (en.modules?.[m.key] || 0) + 1)).join(" | ")) : ""),
             "بدء تطوير الوحدة",
           ),
         );
@@ -4541,7 +4723,8 @@
           card(
             head("قسم الأجهزة", btn("تصميم جهاز", "hardware", "primary small")) +
               p(
-                "يتطلب بحث تصميم لوحة من 1983 ومهندس أجهزة. تتراجع قوة الأجهزة مع تقدم العمر وتتوقف بعد عشر سنوات.",
+                "يتطلب بحث تصميم لوحة ومهندس أجهزة. مستوى الأجهزة المفتوح الآن " + deviceLevelLimit() +
+                  " • بحث الأجهزة " + S.tech[5] + ". كل مستوى بحث إضافي يفتح جيل عتاد أعلى. تتراجع قوة الأجهزة مع تقدم العمر وتتوقف بعد عشر سنوات.",
               ) +
               row(
                 S.store ? tag("المتجر نشط") : btn("متجر رقمي $60,000", "store", "small", !S.tech[8]),
@@ -5064,6 +5247,7 @@
         let a = free().filter((e) => [0, 11].includes(core(e)));
         ensure(a.length, "تحتاج مبرمجًا أو باحثًا متاحًا");
         ensure(!en || !S.jobs.some((j) => j.up === en.id), "هناك تحسين جارٍ");
+        ensure(!en || !engineUpgradeReason(en), engineUpgradeReason(en));
         sheet(
           "المحركات",
           form(
@@ -5071,7 +5255,9 @@
             (en ? h(esc(en.name)) : inp("اسم المحرك", "name")) +
               staffSelect(a) +
               p(
-                en ? "يرفع المستوى درجة واحدة." : "المستوى عند الإطلاق " + (2 + S.tech[1]) + " • المدة 16 أسبوعًا.",
+                en
+                  ? "المستوى الحالي " + en.level + " • المستوى التالي " + (en.level + 1) + " • الحد المفتوح بالأبحاث والسنة " + engineLevelLimit()
+                  : "المستوى عند الإطلاق " + engineLevelLimit() + " • يفتح بحث البرمجة والمحركات أجيالًا أعلى • المدة 16 أسبوعًا.",
               ),
             "تمويل " + money(en ? 4500 * en.level : 13000),
           ),
@@ -5193,6 +5379,19 @@
             return change(() => (S.showOffice = !S.showOffice));
           case "workstation":
             return workstationForm(e);
+          case "workstationAuto":
+            return confirm(
+              "تجهيز محطة " + esc(e.name) + " حسب تخصص " + workstationProfile(e).name + " بتكلفة " + money(workstationAutoCost(e)) + "؟",
+              () => {
+                ensure(e && !e.job, "أنه المشروع قبل ترقية محطة العمل");
+                let next = workstationRecommendedBuild(e), cost = workstationCost(e, next);
+                ensure(cost > 0, "محطة العمل مطابقة بالفعل للتوصية المتاحة حاليًا");
+                pay(cost, "تجهيز محطة العمل حسب التخصص");
+                e.pc = next;
+                S.workstations.invested = (S.workstations.invested || 0) + cost;
+                S.workstations.upgrades = (S.workstations.upgrades || 0) + workCount(e);
+              },
+            );
           case "engineModule":
             return engineModuleForm(en);
           case "officeZoomIn":
@@ -5213,7 +5412,7 @@
           case "officeFloorDown":
             return change(() => {
               let b = find(S.branches, S.officeView.branch) || S.branches[0];
-              let floors = Math.max(1, Math.ceil(persons(S.staff.filter((e) => e.b === b.id)) / 24));
+              let floors = Math.max(1, Math.ceil(persons(S.staff.filter((e) => e.b === b.id)) / 30));
               S.officeView.floor = cap(S.officeView.floor + (k === "officeFloorUp" ? 1 : -1), 0, floors - 1);
             });
           case "officeBranch":
@@ -5414,20 +5613,17 @@
               g.users = cap(g.users + 4);
             }, "نُشر التحديث");
           case "hire":
-            return sheet(
-              "سوق التوظيف",
-              p("رسوم التوظيف تعادل راتب شهر. تتجدد القائمة كل 12 أسبوعًا.") +
-                btn("بحث جديد $400", "refresh") +
-                map(S.pool, (e) =>
-                  box(
-                    row(h(esc(e.name)), tag(roles[e.role])) +
-                      row(
-                        p("مهارة " + e.skill + " • سرعة " + e.speed + " • نمو " + e.potential),
-                        btn("توظيف " + money(e.pay), "recruit:" + e.id, "small"),
-                      ),
-                  ),
-                ),
-            );
+            return hiringMarket();
+          case "hireDept":
+            return hiringMarket(i, -1);
+          case "hireRole":
+            return hiringMarket(-1, i);
+          case "eliteHire":
+            return confirm("استقطاب مرشحين من النخبة لجميع التخصصات مقابل 3,500 دولار؟ ستكون الرواتب أعلى، لكن مستوياتهم المهنية ومهاراتهم مرتفعة.", () => {
+              pay(3500, "استقطاب نخبة");
+              eliteIntake();
+              log("وصلت دفعة استقطاب نخبة إلى سوق التوظيف.");
+            });
           case "refresh":
             pay(400, "توظيف");
             recruit();
@@ -5779,8 +5975,14 @@
             break;
           case "engine": {
             let en = i && find(S.engines, i);
+            if (en) {
+              ensure(en.own, "يمكن ترقية المحركات التي تملكها الشركة فقط");
+              ensure(!engineUpgradeReason(en), engineUpgradeReason(en));
+            }
+            let targetLevel = en ? en.level + 1 : engineLevelLimit();
             task("engine", en ? en.name : nameOf(o.name), en ? 4500 * en.level : 13000, en ? 10 : 16, e, {
               up: i,
+              targetLevel,
             });
             page = "home";
             break;
@@ -5791,6 +5993,7 @@
             ensure(!S.jobs.some((j) => j.type === "engineModule" && j.engineId === engine.id && j.module === module.key), "هذه الوحدة قيد التطوير بالفعل");
             let level = engine.modules?.[module.key] || 0;
             ensure(level < 3, "وصلت الوحدة إلى المستوى الأقصى");
+            ensure(!engineModuleResearchReason(module, level + 1), engineModuleResearchReason(module, level + 1));
             let cost = round(3200 * (level + 1) ** 1.35 * inflation() * Math.sqrt(scale()));
             task("engineModule", engine.name + " • " + module.name, cost, 6 + level * 4, e, { engineId: engine.id, module: module.key });
             page = "chip";
@@ -6040,13 +6243,13 @@
         }
       }
       function officeRoster(branchId, floor = 0) {
-        let out = [], skip = Math.max(0, floor) * 24;
+        let out = [], skip = Math.max(0, floor) * 30;
         for (let e of S.staff.filter((x) => x.b === branchId)) {
           let n = workCount(e);
           if (skip >= n) { skip -= n; continue; }
           n -= skip; skip = 0;
-          for (let i = 0; i < Math.min(n, 24 - out.length); i++) out.push(e);
-          if (out.length >= 24) break;
+          for (let i = 0; i < Math.min(n, 30 - out.length); i++) out.push(e);
+          if (out.length >= 30) break;
         }
         return out;
       }
@@ -6055,12 +6258,12 @@
         let canvas = $("art");
         if (!canvas || !S) return;
         canvas.width = 320;
-        canvas.height = 260;
+        canvas.height = 300;
         let c = canvas.getContext("2d");
         let view = S.officeView || (S.officeView = { zoom: 1, panX: 0, panY: 0, floor: 0, branch: 0 });
         let branch = find(S.branches, view.branch) || S.branches[0];
         let branchCount = persons(S.staff.filter((e) => e.b === branch.id));
-        let floors = Math.max(1, Math.ceil(branchCount / 24));
+        let floors = Math.max(1, Math.ceil(branchCount / 30));
         let floor = cap(Math.floor(view.floor || 0), 0, floors - 1);
         view.floor = floor;
         let people = officeRoster(branch.id, floor);
@@ -6069,11 +6272,11 @@
         let ink = "#17172b", wood = "#98634e", trim = "#e8b68a";
         let r = (x, y, w, h, color) => { c.fillStyle = color; c.fillRect(x | 0, y | 0, w | 0, h | 0); };
         c.imageSmoothingEnabled = false;
-        let bg = c.createLinearGradient(0, 0, 0, 260);
+        let bg = c.createLinearGradient(0, 0, 0, 300);
         bg.addColorStop(0, night ? "#202748" : "#8e9eb5");
         bg.addColorStop(0.28, night ? "#42496a" : "#d8b9a0");
         bg.addColorStop(1, night ? "#2b2947" : "#6c5360");
-        r(0, 0, 320, 260, bg);
+        r(0, 0, 320, 300, bg);
         for (let i = 0; i < 14; i++) {
           let x = i * 24 - 5, h = 18 + ((i * 19) % 35), y = 54 - h;
           r(x, y, 20, h, i % 2 ? "#353b5b" : "#414565");
@@ -6092,13 +6295,13 @@
           r(x - 3, 15, 32, 4, ink); r(x - 1, 18, 28, 2, night ? "#8de6df" : "#ffe0a1");
           r(x + 2, 20, 22, 2, "#fff2d2");
         }
-        r(0, 68, 320, 192, night ? "#51445c" : "#8a6c70");
+        r(0, 68, 320, 232, night ? "#51445c" : "#8a6c70");
         r(0, 68, 320, 5, "#302b47");
-        for (let y = 76; y < 260; y += 14) {
+        for (let y = 76; y < 294; y += 14) {
           r(0, y, 320, 1, "#ffffff13");
           for (let x = ((y / 14) | 0) % 2 ? 0 : 16; x < 320; x += 32) r(x, y, 1, 14, "#241f3b55");
         }
-        r(0, 254, 320, 6, "#27243c");
+        r(0, 294, 320, 6, "#27243c");
         r(7, 72, 42, 3, ink); r(9, 76, 38, 13, "#493d59");
         for (let i = 0; i < 6; i++) r(11 + i * 6, 78 + (i % 2), 4, 8, ["#e7b46f", "#73c6bd", "#a78bd1"][i % 3]);
         function plant(x, y) {
@@ -6136,7 +6339,13 @@
           r(x + 14, y + 12 + (typing ? 1 : 0), 7, 3, skin);
           r(x + 31, y + 12 + (typing ? 0 : 1), 7, 3, skin);
           r(x + 4, y + 14, 42, 4, ink); r(x + 5, y + 13, 40, 3, wood); r(x + 6, y + 13, 38, 1, trim);
+          r(x + 12, y + 18, 13, 2, "#d7c6ae"); for (let key = 0; key < 6; key++) r(x + 13 + key * 2, y + 18, 1, 1, "#5c5265");
+          r(x + 28, y + 18, 3, 2, "#d7c6ae");
           let screen = ["#29354b", "#29445b", "#28576a", "#3b557b"][pc.gpu];
+          if (pc.monitor >= 2) {
+            r(x + 1, y - 8, 8, 13, ink); r(x + 2, y - 7, 6, 10, "#263f58");
+            r(x + 3, y - 6, 4, 2, "#8be6d5"); r(x + 3, y - 2, 4, 1, "#a78be8");
+          }
           r(x + 10, y - 9, 21 + pc.monitor, 19, ink); r(x + 12, y - 7, 17 + pc.monitor, 14, screen);
           r(x + 13, y - 6, 15, 2, busy ? "#8af0d6" : pc.gpu > 1 ? "#a78be8" : "#e8c58e");
           for (let z = 0; z < 4; z++) r(x + 13, y - 2 + z * 3, 4 + ((i + z + pc.ram) % 9), 1, z % 2 ? "#6aa8bd" : "#9b8bd1");
@@ -6144,21 +6353,23 @@
           r(x + 36, y + 2, 7, 13, ink); r(x + 37, y + 3, 5, 11, ["#34364a", "#31516a", "#4a4775", "#59436e"][pc.gpu]);
           r(x + 38, y + 5, 3, 2, ["#777f91", "#63d7cc", "#8be5da", "#f2b86d"][pc.gpu]);
           r(x + 38, y + 10, 3, 2, pc.cpu > 1 ? "#f4c36f" : "#7d8ca8");
+          if (pc.gpu >= 2) { r(x + 37, y + 7, 5, 1, "#d7dce9"); r(x + 39, y + 6, 1, 3, "#d7dce9"); }
+          if (branch.manager === e.id) { r(x + 22, y - 18, 7, 2, "#ffd589"); r(x + 24, y - 20, 3, 2, "#ffd589"); }
           r(x + 35, y - 8, 4, 4, glow); r(x + 37, y - 12, 2, 3, ink);
           if (resting) r(x + 36, y - 7, 2, 2, "#b8c1d9");
         }
         for (let i = 0; i < people.length; i++) {
           let col = i % 6, row = Math.floor(i / 6);
-          desk(4 + col * 52, 82 + row * 43, people[i], i + floor * 24);
+          desk(4 + col * 52, 82 + row * 43, people[i], i + floor * 30);
         }
         for (let i = 0; i < 16; i++) r((i * 37 + 9) % 320, 69 + ((i * 17) % 183), 1, 1, i % 3 ? "#f8d9a055" : "#8df2db66");
         canvas.style.transform = "translate(" + (view.panX * 8) + "%," + (view.panY * 8) + "%) scale(" + view.zoom + ")";
         canvas.onclick = (ev) => {
           let rect = canvas.getBoundingClientRect();
           let x = (ev.clientX - rect.left) * 320 / rect.width;
-          let y = (ev.clientY - rect.top) * 260 / rect.height;
+          let y = (ev.clientY - rect.top) * 300 / rect.height;
           let col = Math.floor(x / 53), row = Math.floor((y - 64) / 43);
-          if (col >= 0 && col < 6 && row >= 0 && row < 4) {
+          if (col >= 0 && col < 6 && row >= 0 && row < 5) {
             let e = people[row * 6 + col];
             if (e) person(e);
           }
@@ -6171,7 +6382,7 @@
         let view = S.officeView || (S.officeView = { zoom: 1, panX: 0, panY: 0, floor: 0, branch: 0 });
         let branch = find(S.branches, view.branch) || S.branches[0];
         let count = persons(S.staff.filter((e) => e.b === branch.id));
-        let floors = Math.max(1, Math.ceil(count / 24));
+        let floors = Math.max(1, Math.ceil(count / 30));
         let floor = cap(view.floor || 0, 0, floors - 1);
         return S.showOffice
           ? '<div class="studio"><canvas id="art" aria-label="مكتب بكسلي تفاعلي؛ اضغط على موظف لفتح ملفه"></canvas>' +
@@ -6185,7 +6396,7 @@
               btn("▼", "officePanDown", "tiny", view.panY >= 3) +
               btn("▶", "officePanRight", "tiny", view.panX >= 3) +
               '</div></div><div class="hud">' +
-              row("<b>" + esc(branch.name) + " • " + places[S.hq] + "</b>", tag(count + " موظف • " + Math.round(view.zoom * 100) + "%")) +
+              row("<b>" + esc(branch.name) + " • " + places[S.hq] + "</b>", tag(count + " موظف • 30 مقعدًا للطابق • " + Math.round(view.zoom * 100) + "%")) +
               row(btn("طابق سابق", "officeFloorDown", "tiny", floor <= 0), tag("الطابق " + (floor + 1) + " / " + floors), btn("طابق تالٍ", "officeFloorUp", "tiny", floor >= floors - 1)) +
               '</div></div>'
           : box(row(esc(S.company), btn("عرض المكتب", "viewMode", "small")) + p(eras[era()] || "المستقبل"));
@@ -6319,7 +6530,7 @@
           row(h("تقدير الإنتاج"), tag(weeks + " أسبوعًا")) +
           p("يوصى بميزانية " + amt(target) + " • الطباعة " + amt(batch)) +
           row("الفريق " + selected + " من " + team, tag("مطلوب مستوى " + spec.need)) +
-          row("الجهاز " + device.level, tag("المحرك " + engine.level)) +
+          row("الجهاز " + device.level + " / " + spec.need, tag("المحرك " + engine.level + " / " + spec.need)) +
           bar((100 * selected) / team) +
           row("رصيد بعد المدة", cash(S.cash - Number(o.budget) - (fixed() * Number(o.duration)) / 4 - batch)) +
           p("قبل الإيرادات والمنح. عدد العاملين وخبرتهم يغيّران مدة الإنتاج.") +
@@ -6404,7 +6615,7 @@
             inp("اسم الجهاز", "name") +
               staffSelect(a) +
               grid(
-                inp("مستوى العتاد", "level", 1, 1, S.tech[5] + era() + 1),
+                inp("مستوى العتاد الأساسي", "level", 1, 1, Math.max(1, S.tech[5] + era())),
                 sel("نظام التشغيل", "os", ["قياسي", "نظام خاص +1"]),
               ) +
               grid(
@@ -6453,9 +6664,10 @@
           p(
             "العتاد النهائي " +
               a.level +
+              " • الحد المفتوح بالأبحاث والسنة " + deviceLevelLimit() +
               " • المدة " +
               (26 + 2 * a.level) +
-              " أسبوعًا. بيع الأجهزة دون التكلفة قد يسبب خسائر كبيرة.",
+              " أسبوعًا. المستوى الأعلى يحتاج بحث الأجهزة. بيع الأجهزة دون التكلفة قد يسبب خسائر كبيرة.",
           );
       }
       function jobControl(j) {
@@ -6603,6 +6815,7 @@
           form(
             "hire2:" + e.id,
             h(labelRole(e)) +
+              row(employeeLevelTag(e), tag("تقييم " + employeeScore(e) + " / 100")) +
               p(
                 "العمر " +
                   yearAge(e) +
@@ -6610,7 +6823,9 @@
                   e.skill +
                   " • سرعة " +
                   e.speed +
-                  (e.star ? " • موهبة نادرة" : ""),
+                  " • إبداع " + e.art +
+                  " • كفاءة " + e.eff +
+                  (e.eliteCandidate ? " • مرشح نخبة براتب تنافسي" : e.star ? " • موهبة نادرة" : ""),
               ) +
               sel(
                 "العرض الشهري للفرد",
@@ -6642,6 +6857,55 @@
           ),
         );
         offerUpdate();
+      }
+      function hiringMarket(deptFilter = -1, roleFilter = -1) {
+        let sorted = S.pool.slice().sort((a, b) =>
+          employeeLevel(b) - employeeLevel(a) || employeeScore(b) - employeeScore(a) || b.pay - a.pay,
+        );
+        let groups = staffDepartments.filter((dept) =>
+          (deptFilter < 0 || dept.id === deptFilter) && (roleFilter < 0 || dept.roles.includes(roleFilter)),
+        );
+        let vacancies = staffDepartments.reduce((n, dept) => n + dept.roles.filter((role) => roleHeadcount(role) === 0).length, 0);
+        sheet(
+          "سوق التوظيف • الأقسام",
+          card(
+            grid(
+              stat("موظفوك", crew()),
+              stat("مرشحون", sorted.length),
+              stat("تخصصات بلا موظفين", vacancies, vacancies ? "gold" : "mint"),
+            ) +
+              p("كل تخصص ظاهر حتى لو كان عدد موظفيه صفرًا. افتح القسم لمقارنة موظفيك بالمرشحين المتاحين.") +
+              actions(
+                btn("تحديث السوق • $400", "refresh", "small"),
+                btn("استقطاب نخبة • $3,500", "eliteHire", "small primary"),
+              ) +
+              (deptFilter >= 0 || roleFilter >= 0 ? btn("عرض كل الأقسام", "hire", "full") : ""),
+          ) +
+            map(groups, (dept) => {
+              let candidates = sorted.filter((e) => dept.roles.includes(e.role));
+              let rolesInView = dept.roles.filter((role) => roleFilter < 0 || role === roleFilter);
+              let vacanciesInDept = dept.roles.filter((role) => roleHeadcount(role) === 0).length;
+              return detail(
+                dept.name + " • موظفوك " + departmentHeadcount(dept) + " • شواغر " + vacanciesInDept + " • مرشحون " + candidates.length,
+                map(rolesInView, (role) => {
+                  let applicants = sorted.filter((e) => e.role === role);
+                  return detail(
+                    roles[role] + " • موظفون " + roleHeadcount(role) + " • مرشحون " + applicants.length,
+                    applicants.length
+                      ? map(applicants, (e) =>
+                          box(
+                            row(h(esc(e.name)), employeeLevelTag(e)) +
+                              p("تقييم " + employeeScore(e) + "/100 • مهارة " + e.skill + " • سرعة " + e.speed + " • نمو " + e.potential) +
+                              row(p("الراتب الشهري " + amt(e.pay)), tag(e.eliteCandidate ? "استقطاب نخبة" : e.star ? "موهبة نادرة" : "مرشح")) +
+                              btn("عرض العرض والتوظيف", "recruit:" + e.id, "small"),
+                          ),
+                        )
+                      : p("0 مرشح حاليًا لهذا التخصص. حدّث السوق أو جرّب استقطاب النخبة."),
+                  );
+                }) + btn("عرض مرشحي القسم", "hireDept:" + dept.id, "full"),
+              );
+            }),
+        );
       }
       function offerUpdate() {
         if (!$("wage")) return;
