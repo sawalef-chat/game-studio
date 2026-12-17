@@ -6779,6 +6779,55 @@
         );
         offerUpdate();
       }
+      function hiringMarket(deptFilter = -1, roleFilter = -1) {
+        let sorted = S.pool.slice().sort((a, b) =>
+          employeeLevel(b) - employeeLevel(a) || employeeScore(b) - employeeScore(a) || b.pay - a.pay,
+        );
+        let groups = staffDepartments.filter((dept) =>
+          (deptFilter < 0 || dept.id === deptFilter) && (roleFilter < 0 || dept.roles.includes(roleFilter)),
+        );
+        let vacancies = staffDepartments.reduce((n, dept) => n + dept.roles.filter((role) => roleHeadcount(role) === 0).length, 0);
+        sheet(
+          "سوق التوظيف • الأقسام",
+          card(
+            grid(
+              stat("موظفوك", crew()),
+              stat("مرشحون", sorted.length),
+              stat("تخصصات بلا موظفين", vacancies, vacancies ? "gold" : "mint"),
+            ) +
+              p("كل تخصص ظاهر حتى لو كان عدد موظفيه صفرًا. افتح القسم لمقارنة موظفيك بالمرشحين المتاحين.") +
+              actions(
+                btn("تحديث السوق • $400", "refresh", "small"),
+                btn("استقطاب نخبة • $3,500", "eliteHire", "small primary"),
+              ) +
+              (deptFilter >= 0 || roleFilter >= 0 ? btn("عرض كل الأقسام", "hire", "full") : ""),
+          ) +
+            map(groups, (dept) => {
+              let candidates = sorted.filter((e) => dept.roles.includes(e.role));
+              let rolesInView = dept.roles.filter((role) => roleFilter < 0 || role === roleFilter);
+              let vacanciesInDept = dept.roles.filter((role) => roleHeadcount(role) === 0).length;
+              return detail(
+                dept.name + " • موظفوك " + departmentHeadcount(dept) + " • شواغر " + vacanciesInDept + " • مرشحون " + candidates.length,
+                map(rolesInView, (role) => {
+                  let applicants = sorted.filter((e) => e.role === role);
+                  return detail(
+                    roles[role] + " • موظفون " + roleHeadcount(role) + " • مرشحون " + applicants.length,
+                    applicants.length
+                      ? map(applicants, (e) =>
+                          box(
+                            row(h(esc(e.name)), employeeLevelTag(e)) +
+                              p("تقييم " + employeeScore(e) + "/100 • مهارة " + e.skill + " • سرعة " + e.speed + " • نمو " + e.potential) +
+                              row(p("الراتب الشهري " + amt(e.pay)), tag(e.eliteCandidate ? "استقطاب نخبة" : e.star ? "موهبة نادرة" : "مرشح")) +
+                              btn("عرض العرض والتوظيف", "recruit:" + e.id, "small"),
+                          ),
+                        )
+                      : p("0 مرشح حاليًا لهذا التخصص. حدّث السوق أو جرّب استقطاب النخبة."),
+                  );
+                }) + btn("استقطاب لهذا القسم", "hireDept:" + dept.id, "full"),
+              );
+            }),
+        );
+      }
       function offerUpdate() {
         if (!$("wage")) return;
         let f = $("wage").closest("form"),
