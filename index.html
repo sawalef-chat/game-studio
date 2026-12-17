@@ -3500,11 +3500,12 @@
       }
       function makeDevice(o, e) {
         let a = deviceSpec(o);
-        num(o.level, 1, S.tech[5] + era() + 1);
+        num(o.level, 1, Math.max(1, S.tech[5] + era()));
         num(o.price, 50, 3000);
         num(o.ads, 0, 10000000);
         num(a.batch, 10, 2000000);
         ensure(S.tech[5] && core(e) === 10, "يلزم بحث الأجهزة ومهندس أجهزة");
+        ensure(a.level <= deviceLevelLimit(), "لإطلاق جهاز مستوى " + a.level + " أكمل بحث الأجهزة إلى المستوى " + deviceResearchRequired(a.level) + " أو خفّض مواصفات العتاد.");
         task("hardware", nameOf(o.name), a.cost, 26 + a.level * 2, e, {
           level: a.level,
           price: +o.price,
@@ -4613,10 +4614,11 @@
                 p(e.own ? "عائد الترخيص " + amt(e.income) : "نسبة المبيعات " + pct(e.fee * 100)) +
                 (e.own
                   ? box(
-                      h("وحدات المحرك") +
+                      p("الحد المفتوح حاليًا • مستوى " + engineLevelLimit() + (engineUpgradeReason(e) ? " • " + engineUpgradeReason(e) : "")) +
+                        h("وحدات المحرك") +
                         map(engineModules, (m) => row(m.name, tag("مستوى " + (e.modules?.[m.key] || 0)))) +
                         actions(
-                          btn("تحسين المستوى الأساسي", "improve:" + e.id),
+                          btn("تحسين المستوى الأساسي", "improve:" + e.id, "small", !!engineUpgradeReason(e)),
                           btn("تطوير وحدة متخصصة", "engineModule:" + e.id, "primary", !engineCanModuleUpgrade(e)),
                           btn(e.open ? "أوقف الترخيص" : "بع التراخيص", "open:" + e.id),
                         ),
@@ -5217,6 +5219,7 @@
         let a = free().filter((e) => [0, 11].includes(core(e)));
         ensure(a.length, "تحتاج مبرمجًا أو باحثًا متاحًا");
         ensure(!en || !S.jobs.some((j) => j.up === en.id), "هناك تحسين جارٍ");
+        ensure(!en || !engineUpgradeReason(en), engineUpgradeReason(en));
         sheet(
           "المحركات",
           form(
@@ -5224,7 +5227,9 @@
             (en ? h(esc(en.name)) : inp("اسم المحرك", "name")) +
               staffSelect(a) +
               p(
-                en ? "يرفع المستوى درجة واحدة." : "المستوى عند الإطلاق " + (2 + S.tech[1]) + " • المدة 16 أسبوعًا.",
+                en
+                  ? "المستوى الحالي " + en.level + " • المستوى التالي " + (en.level + 1) + " • الحد المفتوح بالأبحاث والسنة " + engineLevelLimit()
+                  : "المستوى عند الإطلاق " + engineLevelLimit() + " • يفتح بحث البرمجة والمحركات أجيالًا أعلى • المدة 16 أسبوعًا.",
               ),
             "تمويل " + money(en ? 4500 * en.level : 13000),
           ),
@@ -5942,8 +5947,14 @@
             break;
           case "engine": {
             let en = i && find(S.engines, i);
+            if (en) {
+              ensure(en.own, "يمكن ترقية المحركات التي تملكها الشركة فقط");
+              ensure(!engineUpgradeReason(en), engineUpgradeReason(en));
+            }
+            let targetLevel = en ? en.level + 1 : engineLevelLimit();
             task("engine", en ? en.name : nameOf(o.name), en ? 4500 * en.level : 13000, en ? 10 : 16, e, {
               up: i,
+              targetLevel,
             });
             page = "home";
             break;
@@ -6575,7 +6586,7 @@
             inp("اسم الجهاز", "name") +
               staffSelect(a) +
               grid(
-                inp("مستوى العتاد", "level", 1, 1, S.tech[5] + era() + 1),
+                inp("مستوى العتاد الأساسي", "level", 1, 1, Math.max(1, S.tech[5] + era())),
                 sel("نظام التشغيل", "os", ["قياسي", "نظام خاص +1"]),
               ) +
               grid(
@@ -6624,9 +6635,10 @@
           p(
             "العتاد النهائي " +
               a.level +
+              " • الحد المفتوح بالأبحاث والسنة " + deviceLevelLimit() +
               " • المدة " +
               (26 + 2 * a.level) +
-              " أسبوعًا. بيع الأجهزة دون التكلفة قد يسبب خسائر كبيرة.",
+              " أسبوعًا. المستوى الأعلى يحتاج بحث الأجهزة. بيع الأجهزة دون التكلفة قد يسبب خسائر كبيرة.",
           );
       }
       function jobControl(j) {
