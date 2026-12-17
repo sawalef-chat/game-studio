@@ -3512,7 +3512,7 @@
       }
       function makeDevice(o, e) {
         let a = deviceSpec(o);
-        num(o.level, 1, Math.max(1, S.tech[5] + era()));
+        num(o.level, 1, deviceLevelLimit());
         num(o.price, 50, 3000);
         num(o.ads, 0, 10000000);
         num(a.batch, 10, 2000000);
@@ -5619,11 +5619,22 @@
           case "hireRole":
             return hiringMarket(-1, i);
           case "eliteHire":
-            return confirm("استقطاب مرشحين من النخبة لجميع التخصصات مقابل 3,500 دولار؟ ستكون الرواتب أعلى، لكن مستوياتهم المهنية ومهاراتهم مرتفعة.", () => {
+            return ask("استقطاب مرشحين من النخبة لجميع التخصصات مقابل 3,500 دولار؟ مهاراتهم ومستوياتهم أعلى ورواتبهم أعلى من المعتاد.", () => {
               pay(3500, "استقطاب نخبة");
               eliteIntake();
               log("وصلت دفعة استقطاب نخبة إلى سوق التوظيف.");
+              sync();
+              toast("وصل مرشحو النخبة إلى سوق التوظيف");
             });
+          case "quickHire": {
+            let candidate = find(S.pool, i);
+            ensure(candidate, "المرشح لم يعد متاحًا");
+            return ask("توظيف " + esc(candidate.name) + " • " + employeeLevelName(candidate) + " براتب مميز أعلى 17٪ ولمدة سنتين؟", () => {
+              hiring(candidate, 1, 2, 2);
+              sync();
+              toast("تم توظيف " + candidate.name);
+            });
+          }
           case "refresh":
             pay(400, "توظيف");
             recruit();
@@ -6615,7 +6626,7 @@
             inp("اسم الجهاز", "name") +
               staffSelect(a) +
               grid(
-                inp("مستوى العتاد الأساسي", "level", 1, 1, Math.max(1, S.tech[5] + era())),
+                inp("مستوى العتاد الأساسي", "level", 1, 1, deviceLevelLimit()),
                 sel("نظام التشغيل", "os", ["قياسي", "نظام خاص +1"]),
               ) +
               grid(
@@ -6897,7 +6908,10 @@
                             row(h(esc(e.name)), employeeLevelTag(e)) +
                               p("تقييم " + employeeScore(e) + "/100 • مهارة " + e.skill + " • سرعة " + e.speed + " • نمو " + e.potential) +
                               row(p("الراتب الشهري " + amt(e.pay)), tag(e.eliteCandidate ? "استقطاب نخبة" : e.star ? "موهبة نادرة" : "مرشح")) +
-                              btn("عرض العرض والتوظيف", "recruit:" + e.id, "small"),
+                              actions(
+                                btn("توظيف سريع • راتب مميز", "quickHire:" + e.id, "small primary"),
+                                btn("تفاوض وتفاصيل", "recruit:" + e.id, "small"),
+                              ),
                           ),
                         )
                       : p("0 مرشح حاليًا لهذا التخصص. حدّث السوق أو جرّب استقطاب النخبة."),
