@@ -224,6 +224,15 @@
         font-size: 12px;
         color: #c7cef5;
       }
+      .lockHint,.compatibleHint {
+        display: block;
+        margin: 3px 2px;
+        font-size: 11px;
+        line-height: 1.45;
+      }
+      .lockHint { color: #ffca73; }
+      .compatibleHint { color: var(--mint); }
+      button:disabled { opacity: .42; cursor: not-allowed; }
       .pill {
         border-radius: 30px;
         background: #133739;
@@ -1146,7 +1155,7 @@
           deal = +o.deal;
         ensure(!license || (p.owner > 0 && kind !== 5), "الحصرية متاحة للأجهزة المنافسة فقط");
         ensure(!kind || !ip.lock || ip.lock <= S.t || ip.platform === p.id, "السلسلة مرتبطة بعقد حصري");
-        let spec = validatePlan(o, p, team);
+        let spec = validatePlan(o, p, eng, team);
         let j = {
           spec,
           id: id(),
@@ -2791,6 +2800,59 @@
         ["servers", "سعة الخوادم", "أساسية|إقليمية|عالمية"],
         ["model", "الإيراد", "شراء مرة|تذكرة محتوى|اشتراك شهري|مجاني مع مشتريات"],
       ];
+      function gameLockReason(i, value, o = {}) {
+        value = +value;
+        if (i === 0 && value === 2 && !S.tech[0]) return "أدوات الإنتاج 1";
+        if (i === 3 && value === 2 && S.tech[2] < 3) return "الرسوم 3";
+        if (i === 4 && value === 2 && S.tech[2] < 2) return "الرسوم 2";
+        if (i === 5 && value === 1 && S.tech[3] < 1) return "الصوت 1";
+        if (i === 5 && value === 2 && S.tech[3] < 2) return "الصوت 2";
+        if (i === 6 && value === 2 && S.tech[7] < 1) return "الشبكات 1";
+        if (i === 6 && value === 3 && (S.tech[7] < 2 || S.tech[9] < 1)) return "الشبكات 2 + السحابة 1";
+        if (i === 7 && value > 0 && +o.mode < 2) return "اللعب المتصل";
+        if (i === 8 && value >= 2 && !S.tech[8]) return "التوزيع الرقمي 1";
+        if (i === 8 && value >= 2 && +o.mode < 2) return "اللعب المتصل";
+        return "";
+      }
+      function gameSelect(i, selected = 0) {
+        let [key, label, values] = gameSpecs[i];
+        return sel(label, key, list(values).map((name, value) => {
+          let reason = gameLockReason(i, value);
+          return [value, name, !!reason, reason, "", "game:" + i + ":" + value];
+        }), selected);
+      }
+      function refreshGameLocks(f) {
+        if (!f || !S) return;
+        let data = new FormData(f), o = Object.fromEntries(data);
+        o.ports = data.getAll("ports").map(Number);
+        let spec = blue(o), issues = [];
+        for (let select of f.querySelectorAll("select")) {
+          for (let option of select.options) {
+            let reason = "", key = option.dataset.lockKey || "";
+            if (key.startsWith("game:")) {
+              let [, track, value] = key.split(":");
+              reason = gameLockReason(+track, +value, o);
+            } else if (key === "level" && Number(option.dataset.level) < spec.need) {
+              reason = "يتطلب مستوى " + spec.need;
+            }
+            let locked = !!reason;
+            option.disabled = locked && !option.selected;
+            option.textContent = (option.dataset.label || option.textContent.replace(/\\s*🔒.*$/, "")) + (locked ? " 🔒 " + reason : "");
+            option.dataset.locked = locked ? "1" : "0";
+            if (option.selected && locked) issues.push(reason);
+          }
+        }
+        let device = find(S.platforms, +o.platform), engine = find(S.engines, +o.engine);
+        if (device && device.level < spec.need) issues.push("الجهاز يحتاج مستوى " + spec.need);
+        if (engine && engine.level < spec.need) issues.push("المحرك يحتاج مستوى " + spec.need);
+        issues = [...new Set(issues)];
+        let status = $("gameCompatibility");
+        if (status) status.innerHTML = issues.length
+          ? '<small class="lockHint">🔒 ' + issues.join(" • ") + '</small>'
+          : '<small class="compatibleHint">✓ التقنيات والجهاز والمحرك متوافقة</small>';
+        let submit = f.querySelector("button.primary");
+        if (submit) submit.disabled = issues.length > 0;
+      }
       function blue(o) {
         let f = {};
         for (let [k] of gameSpecs) f[k] = +(o[k] || 0);
@@ -2824,7 +2886,7 @@
         baseSpan = (o, f) => round(spans[+o.size] * (1 + f.load * 0.023)),
         planTeam = (o, f) => Math.ceil(needs[+o.size] * (1 + f.load * 0.028)),
         maxPort = () => 1 + Math.min(4, 1 + S.tech[1]);
-      function validatePlan(o, p, team) {
+      function validatePlan(o, p, eng, team) {
         let f = blue(o);
         ensure(f.ports.length < maxPort(), "طوّر مسار البرمجة لزيادة المنصات");
         ensure(
@@ -2837,15 +2899,19 @@
           f.ports.every((i) => find(active(), i)?.rights),
           "منصة غير مرخّصة",
         );
-        ensure(f.mode < 2 || S.tech[7], "ابحث الشبكات أولًا");
+        ensure(f.mode < 2 || S.tech[7] >= 1, "اللعب المتصل يحتاج بحث الشبكات 1");
         ensure(
           f.model < 2 || (S.tech[8] && f.mode >= 2),
           "الاشتراك والمشتريات يحتاجان التوزيع الرقمي واللعب المتصل",
         );
+        ensure(f.voice < 1 || S.tech[3] >= 1, "الأصوات المحدودة تحتاج الجيل الأول من الصوت");
         ensure(f.voice < 2 || S.tech[3] >= 2, "التمثيل الكامل يحتاج الجيل الثاني من الصوت");
+        ensure(f.detail < 2 || S.tech[2] >= 2, "التفاصيل العالية تحتاج الجيل الثاني من الرسوم");
         ensure(f.visual < 2 || S.tech[2] >= 3, "الواقعية تحتاج الجيل الثالث من الرسوم");
         ensure(f.world < 2 || S.tech[0] >= 1, "طوّر أدوات الإنتاج للعالم المفتوح");
-        ensure(f.mode < 3 || S.tech[22], "يجب بحث العوالم المستمرة");
+        ensure(p.level >= f.need, "مستوى الجهاز غير كافٍ • المطلوب " + f.need);
+        ensure(eng && eng.level >= f.need, "مستوى المحرك غير كافٍ • المطلوب " + f.need);
+        ensure(f.mode < 3 || (S.tech[7] >= 2 && S.tech[9] >= 1), "العوالم المستمرة تحتاج الشبكات 2 والسحابة 1");
         ensure(
           persons(team) >= Math.ceil(needs[o.size] * 0.28),
           "حجم المشروع يتطلب فريقًا لا يقل عن " + Math.ceil(needs[o.size] * 0.28) + " موظفًا",
@@ -3697,8 +3763,8 @@
         sel = (l, n, a, v = 0) =>
           `<label>${l}<select required name="${n}">${a
             .map((x, i) => {
-              let [k, t] = Array.isArray(x) ? x : [i, x];
-              return `<option value="${k}" ${k == v ? "selected" : ""}>${esc(t)}</option>`;
+              let [k, t, locked = false, reason = "", level = "", lockKey = ""] = Array.isArray(x) ? x : [i, x];
+              return `<option value="${k}" data-label="${esc(t)}" data-level="${level}" data-lock-key="${esc(lockKey)}" data-lock-reason="${esc(reason)}" ${locked && k != v ? "disabled" : ""} ${k == v ? "selected" : ""}>${esc(t)}${locked ? " 🔒 " + esc(reason) : ""}</option>`;
             })
             .join("")}</select></label>`,
         check = (n, v, t, on = false) =>
@@ -3970,13 +4036,14 @@
               sel(
                 "المنصة المرخّصة",
                 "platform",
-                a.map((p) => [p.id, p.name + " • " + pct(share(p) * 100)]),
+                a.map((p) => [p.id, p.name + " • " + pct(share(p) * 100), false, "", p.level, "level"]),
               ) +
               sel(
                 "المحرك",
                 "engine",
-                S.engines.map((e) => [e.id, e.name + " • مستوى " + e.level]),
+                S.engines.map((e) => [e.id, e.name + " • مستوى " + e.level, false, "", e.level, "level"]),
               ) +
+              '<div id="gameCompatibility" class="lockHint" aria-live="polite"></div>' +
               grid(sel("الحجم", "size", sizes), sel("الأسلوب", "method", methods)) +
               p("التجريبي يرفع تباين الجودة، والمنظّم يقلل الأخطاء.") +
               grid(
@@ -4011,6 +4078,7 @@
       function estimate(k) {
         let f = document.querySelector('[data-f="game"]');
         if (!f) return;
+        refreshGameLocks(f);
         let o = Object.fromEntries(new FormData(f)),
           sz = +o.size,
           kind = +o.kind,
@@ -5606,6 +5674,9 @@
         unitEstimate();
         offerUpdate();
       });
+      document.addEventListener("change", (ev) => {
+        if (ev.target.closest('[data-f="game"]')) estimate(ev.target.name);
+      });
       document.addEventListener("visibilitychange", () => {
         if (document.hidden && S) {
           stop();
@@ -5855,21 +5926,19 @@
         return (
           detail(
             "تصميم العالم واللعب",
-            grid(...gameSpecs.slice(0, 6).map(([k, l, t]) => sel(l, k, list(t)))) +
+            grid(...gameSpecs.slice(0, 6).map((_, i) => gameSelect(i))) +
               grid(
                 inp("ساعات اللعب", "hours", 5, 1, 400),
                 inp("حجم الخريطة بالمناطق", "area", 6, 1, 400),
                 inp("الشخصيات", "cast", 4, 1, 500),
-                sel("اللعب", "mode", list(gameSpecs[6][2])),
+                gameSelect(6),
               ) +
-              p(
-                "العالم المفتوح يحتاج أدوات الإنتاج، والواقعية تتطلب الجيل الثالث من الرسوم. التمثيل الكامل يتطلب الجيل الثاني من الصوت.",
-              ),
+              p("الخيارات المقفلة تظهر 🔒 ومتطلب البحث بجانبها."),
           ) +
           detail(
             "الخوادم ومصادر الدخل",
-            sel("الاستضافة عند الاتصال", "servers", list(gameSpecs[7][2])) +
-              sel("النموذج", "model", list(gameSpecs[8][2])) +
+            gameSelect(7) +
+              gameSelect(8) +
               p(
                 "الاشتراك والمشتريات يتطلبان اتصالًا وتوزيعًا رقميًا. سقف الاشتراك 12 دولارًا. المجاني يلغي سعر النسخة.",
               ),
@@ -5895,14 +5964,16 @@
           weeks = baseSpan(o, spec),
           team = planTeam(o, spec),
           batch = paper(o) ? spec.print * printCost() : 0,
-          device = find(S.platforms, o.platform);
+          device = find(S.platforms, o.platform),
+          engine = find(S.engines, o.engine);
         let selected = persons(S.staff.filter((e) => data.getAll("team").includes(String(e.id))));
         return (
           row(h("تقدير الإنتاج"), tag(weeks + " أسبوعًا")) +
           p("يوصى بميزانية " + amt(target) + " • الطباعة " + amt(batch)) +
-          row("الفريق " + selected + " من " + team, tag("عتاد " + device.level + " / مطلوب " + spec.need)) +
+          row("الفريق " + selected + " من " + team, tag("مطلوب مستوى " + spec.need)) +
+          row("الجهاز " + device.level, tag("المحرك " + engine.level)) +
           bar((100 * selected) / team) +
-          (device.level < spec.need ? p("العتاد أضعف من احتياج التصميم. قد تتأثر الجودة.") : "") +
+          (device.level < spec.need || engine.level < spec.need ? p('<span class="lockHint">🔒 اختر جهازًا ومحركًا بالمستوى المطلوب.</span>') : "") +
           row("رصيد بعد المدة", cash(S.cash - Number(o.budget) - (fixed() * Number(o.duration)) / 4 - batch)) +
           p("قبل الإيرادات والمنح. عدد العاملين وخبرتهم يغيّران مدة الإنتاج.") +
           btn("تطبيق المدة والميزانية المقترحة", "recommend", "full small")
