@@ -2526,6 +2526,16 @@
         let need = workstationProfile(e).need;
         return pcParts.map((part) => part.label + ": " + part.names[need[part.key]]).join(" • ");
       }
+      function workstationRecommendedBuild(e) {
+        let pc = workstationOf(e), need = workstationProfile(e).need;
+        return Object.fromEntries(pcParts.map((part) => {
+          let available = part.unlock.reduce((level, unlockYear, index) => year() >= unlockYear ? index : level, 0);
+          return [part.key, Math.max(pc[part.key], Math.min(need[part.key], available))];
+        }));
+      }
+      function workstationAutoCost(e) {
+        return workstationCost(e, workstationRecommendedBuild(e));
+      }
       function workstationBoost(e) {
         let pc = workstationOf(e), profile = workstationProfile(e), w = profile.speed;
         return 1 + pc.cpu * w.cpu + pc.gpu * w.gpu + pc.ram * w.ram + pc.monitor * w.monitor +
@@ -4364,7 +4374,7 @@
         sheet(
           e.name,
           workerPanel(e) +
-            box(h("محطة العمل • " + workstationProfile(e).name) + p(workstationLabel(e) + " • أداء " + round((workstationBoost(e) - 1) * 100) + "% • توافق " + workstationFit(e) + "%") + p("الأولوية: " + workstationWeakest(e)) + btn("تخصيص وترقية الجهاز", "workstation:" + e.id, "full", !!e.job || !workstationCanUpgrade(e))) +
+            box(h("محطة العمل • " + workstationProfile(e).name) + p(workstationLabel(e) + " • أداء " + round((workstationBoost(e) - 1) * 100) + "% • توافق " + workstationFit(e) + "%") + p("الأولوية: " + workstationWeakest(e)) + actions(btn("توصية تلقائية • " + money(workstationAutoCost(e)), "workstationAuto:" + e.id, "full", !!e.job || workstationAutoCost(e) <= 0), btn("تخصيص يدوي", "workstation:" + e.id, "full", !!e.job || !workstationCanUpgrade(e)))) +
             p(
               labelRole(e) +
                 " • " +
@@ -4526,6 +4536,7 @@
               row("توافق الجهاز الحالي", tag(workstationFit(e) + "%")) +
               bar(workstationFit(e), workstationFit(e) < 55) +
               p("أولوية الترقية: " + workstationWeakest(e) + " • التكوين الموصى به: " + workstationRecommendation(e)) +
+              btn("تجهيز تلقائي حسب التخصص • " + money(workstationAutoCost(e)), "workstationAuto:" + e.id, "full", !!e.job || workstationAutoCost(e) <= 0) +
               map(pcParts, (part) => {
                 let choices = part.names.map((name, level) => [level, name + " • " + money(part.prices[level])]).filter(([level]) => level <= pc[part.key] || year() >= part.unlock[level]);
                 return sel(part.label, part.key, choices, pc[part.key]);
@@ -4550,7 +4561,10 @@
                   row("توافق التخصص", tag(workstationFit(e) + "%")) +
                   bar(workstationFit(e), workstationFit(e) < 55) +
                   p(workstationLabel(e) + " • تعزيز السرعة " + round((workstationBoost(e) - 1) * 100) + "% • الأولوية: " + workstationWeakest(e)) +
-                  btn(e.job ? "مشغول بمشروع" : workstationCanUpgrade(e) ? "تخصيص وترقية" : "ترقيات لاحقًا", "workstation:" + e.id, "small", !!e.job || !workstationCanUpgrade(e)),
+                  actions(
+                    btn("توصية تلقائية • " + money(workstationAutoCost(e)), "workstationAuto:" + e.id, "small", !!e.job || workstationAutoCost(e) <= 0),
+                    btn("تخصيص يدوي", "workstation:" + e.id, "small", !!e.job || !workstationCanUpgrade(e)),
+                  ),
               ),
             ),
         );
@@ -5228,6 +5242,19 @@
             return change(() => (S.showOffice = !S.showOffice));
           case "workstation":
             return workstationForm(e);
+          case "workstationAuto":
+            return confirm(
+              "تجهيز محطة " + esc(e.name) + " حسب تخصص " + workstationProfile(e).name + " بتكلفة " + money(workstationAutoCost(e)) + "؟",
+              () => {
+                ensure(e && !e.job, "أنه المشروع قبل ترقية محطة العمل");
+                let next = workstationRecommendedBuild(e), cost = workstationCost(e, next);
+                ensure(cost > 0, "محطة العمل مطابقة بالفعل للتوصية المتاحة حاليًا");
+                pay(cost, "تجهيز محطة العمل حسب التخصص");
+                e.pc = next;
+                S.workstations.invested = (S.workstations.invested || 0) + cost;
+                S.workstations.upgrades = (S.workstations.upgrades || 0) + workCount(e);
+              },
+            );
           case "engineModule":
             return engineModuleForm(en);
           case "officeZoomIn":
@@ -6201,7 +6228,7 @@
           let x = (ev.clientX - rect.left) * 320 / rect.width;
           let y = (ev.clientY - rect.top) * 300 / rect.height;
           let col = Math.floor(x / 53), row = Math.floor((y - 64) / 43);
-          if (col >= 0 && col < 6 && row >= 0 && row < 4) {
+          if (col >= 0 && col < 6 && row >= 0 && row < 5) {
             let e = people[row * 6 + col];
             if (e) person(e);
           }
