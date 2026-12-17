@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
     <meta name="theme-color" content="#101222" />
-    <title>إمبراطورية الألعاب • الإصدار الثالث</title>
+    <title>إمبراطورية الألعاب • الإصدار الرابع</title>
     <style>
       * {
         box-sizing: border-box;
@@ -722,6 +722,17 @@
           max-width: 615px;
         }
       }
+      .studio { position:relative; overflow:hidden; border:1px solid #4e4266; border-radius:18px; background:#15182b; isolation:isolate; }
+      .studio canvas { width:100%; aspect-ratio:320 / 260; height:auto; image-rendering:pixelated; transform-origin:center center; transition:transform .14s ease; cursor:crosshair; touch-action:pan-y; }
+      .studio-controls { position:absolute; inset:8px 8px auto; display:flex; align-items:flex-start; justify-content:space-between; gap:6px; z-index:2; pointer-events:none; }
+      .studio-controls .row { gap:4px; pointer-events:auto; }
+      .studio-controls button { min-height:31px; padding:4px 9px; font-size:12px; background:#11172be8; border:1px solid #7782a477; box-shadow:0 2px 8px #0005; }
+      .studio .hud { z-index:1; display:grid; gap:5px; }
+      .studio .hud .row { justify-content:space-between; gap:6px; }
+      .studio .hud button { min-height:30px; padding:4px 8px; }
+      .office-branches { display:flex; flex-wrap:wrap; gap:7px; }
+      .office-branches button { flex:1 1 auto; }
+      .office-branches .sel { background:#1d3b40; color:var(--mint); }
       textarea {
         background: #0b1326;
         color: #d8f5ee;
@@ -1130,6 +1141,7 @@
         platform(S.ai[0].id, "نيون ٨", 145, 1, 2, { units: 85000 });
         platform(S.ai[5].id, "سيريوس ميني", 110, 1, 1, { power: 36, units: 54000 });
         setup2(S, o.hq ?? o.city);
+        migrateV4(S);
         log("افتتحت " + S.company + " أبوابها في " + cities[S.city] + " برأس مال " + money(S.cash));
       }
       function quote(size, kind) {
@@ -1244,7 +1256,15 @@
               fee: 0,
               open: false,
               income: 0,
+              modules: { render: 0, physics: 0, tools: 0, network: 0 },
             });
+        }
+        if (j.type === "engineModule") {
+          let en = find(S.engines, j.engineId);
+          if (en && en.own && engineModules.some((m) => m.key === j.module)) {
+            en.modules ||= { render: 0, physics: 0, tools: 0, network: 0 };
+            en.modules[j.module] = cap((en.modules[j.module] || 0) + 1, 0, 3);
+          }
         }
         if (j.type === "hardware") {
           platform(0, j.name, j.price, j.level, j.age, {
@@ -1275,7 +1295,8 @@
         let speed =
           (0.66 + avg(a, (e) => (e.speed + e.mood + e.eff) / 3) / 200) *
           (S.style === 1 ? 1.14 : 1) *
-          (1 + S.tech[0] * 0.035);
+          (1 + S.tech[0] * 0.035) *
+          avg(a, workstationBoost);
         a.forEach((e) => {
           e.xp++;
           if (e.xp % 12 === 0) e.skill = cap(e.skill + e.potential * 0.4);
@@ -1292,6 +1313,7 @@
           b = find(S.branches, j.branch),
           expert = a.some((e) => special[k].includes(core(e))),
           boss = find(S.staff, b.manager),
+          engine = find(S.engines, j.engine),
           need = j.legacy ? [2, 4, 8, 15][j.size] : planTeam(j, j.spec),
           rush = j.mode === 2,
           plus = j.mode === 1;
@@ -1306,6 +1328,7 @@
             (expert ? 1.1 : 1) *
             (rush ? 1.64 : plus ? 0.83 : 1) *
             (1 + j.fast + (boss ? boss.skill / 650 : 0) + (S.depts.includes(0) ? 0.09 : 0)) *
+            engineModuleSpeed(engine) *
             cap(Math.sqrt(persons(a) / need), 0.45, 1.22) *
             periods(j)) /
           j.duration;
@@ -1335,7 +1358,7 @@
               ),
             ) +
             (k === 6 && S.depts.includes(7) ? 10 : 0);
-        q += teamBonus(j, k, a);
+        q += teamBonus(j, k, a) + avg(a, workstationQuality) + engineModuleQuality(engine, k);
         if (k === 5) q += j.sound || 0;
         if (k === 2 && plus) j.fast += 0.14;
         if (k >= 2 && k <= 7)
@@ -2037,7 +2060,7 @@
         remove(S.jobs, j);
         log("ألغي مشروع " + j.name);
       }
-      const KEY = "GSE_ar_02_",
+      const KEY = "GSE_ar_04_",
         hash = (s) => {
           let h = 5381;
           for (let i = 0; i < s.length; i++) h = Math.imul(h, 33) ^ s.charCodeAt(i);
@@ -2047,6 +2070,26 @@
           let s = JSON.stringify(S);
           return JSON.stringify({ hash: hash(s), data: s });
         };
+      function migrateV4(d) {
+        if (!d) return d;
+        d.edition = 4;
+        d.officeView = Object.assign({ zoom: 1, panX: 0, panY: 0, floor: 0, branch: 0 }, d.officeView || {});
+        d.officeView.zoom = cap(Number(d.officeView.zoom) || 1, 1, 2.4);
+        d.officeView.panX = cap(Number(d.officeView.panX) || 0, -3, 3);
+        d.officeView.panY = cap(Number(d.officeView.panY) || 0, -3, 3);
+        d.officeView.floor = Math.max(0, Math.floor(Number(d.officeView.floor) || 0));
+        if (!d.branches?.some((b) => b.id === d.officeView.branch)) d.officeView.branch = 0;
+        d.workstations = Object.assign({ tier: 0, stations: 0, upgradedAt: 0, invested: 0, upgrades: 0 }, d.workstations || {});
+        for (let e of [...(d.staff || []), ...(d.pool || [])]) {
+          let pc = e.pc || {};
+          e.pc = { cpu: cap(Math.floor(Number(pc.cpu) || 0), 0, 3), gpu: cap(Math.floor(Number(pc.gpu) || 0), 0, 3), ram: cap(Math.floor(Number(pc.ram) || 0), 0, 3), monitor: cap(Math.floor(Number(pc.monitor) || 0), 0, 3) };
+        }
+        for (let en of d.engines || []) {
+          let modules = en.modules || {};
+          en.modules = { render: cap(Math.floor(Number(modules.render) || 0), 0, 3), physics: cap(Math.floor(Number(modules.physics) || 0), 0, 3), tools: cap(Math.floor(Number(modules.tools) || 0), 0, 3), network: cap(Math.floor(Number(modules.network) || 0), 0, 3) };
+        }
+        return d;
+      }
       function unpack(str) {
         let o = JSON.parse(str);
         ensure(typeof o.data === "string" && hash(o.data) === o.hash, "نسخة تالفة");
@@ -2089,7 +2132,7 @@
           "تعارض في بيانات الحفظ",
         );
         auditSave(d);
-        return setup2(d);
+        return migrateV4(setup2(d));
       }
       let disk = true;
       function save(slot = "auto") {
@@ -2113,10 +2156,12 @@
         }
       }
       function read(slot = "auto") {
-        for (let suffix of ["", "B"])
-          try {
-            return unpack(localStorage.getItem(KEY + slot + suffix));
-          } catch {}
+        for (let base of [KEY, "GSE_ar_02_", "GSE_ar_01_"])
+          for (let suffix of ["", "B"])
+            try {
+              let raw = localStorage.getItem(base + slot + suffix);
+              if (raw) return unpack(raw);
+            } catch {}
         return null;
       }
 
@@ -2440,6 +2485,52 @@
         persons = (a) => sum(a, workCount),
         crew = () => persons(S.staff),
         wages = (e) => e.pay * workCount(e);
+      const pcParts = [
+          { key: "cpu", label: "المعالج CPU", names: ["أساسي", "متوسط", "احترافي", "محطة عمل"], prices: [0, 1500, 4300, 10800], unlock: [1980, 1985, 1993, 2004] },
+          { key: "gpu", label: "كرت الشاشة GPU", names: ["مدمج", "Gaming", "احترافي", "Render Pro"], prices: [0, 1700, 4900, 12400], unlock: [1980, 1987, 1997, 2007] },
+          { key: "ram", label: "الذاكرة RAM", names: ["4 GB", "8 GB", "16 GB", "32 GB"], prices: [0, 650, 1900, 4700], unlock: [1980, 1984, 1992, 2000] },
+          { key: "monitor", label: "الشاشة", names: ["HD", "Full HD", "2K", "4K"], prices: [0, 450, 1350, 3300], unlock: [1980, 1986, 1996, 2006] },
+        ],
+        engineModules = [
+          { key: "render", name: "الرسوم والإضاءة", phases: [4, 6, 9], quality: 1.15 },
+          { key: "physics", name: "الفيزياء والمحاكاة", phases: [2, 3, 12], quality: 1.1 },
+          { key: "tools", name: "أدوات الإنتاج", phases: [], quality: 0 },
+          { key: "network", name: "الشبكات والخدمات", phases: [7, 13, 14], quality: 1.1 },
+        ];
+      function workstationOf(e) {
+        e.pc ||= { cpu: 0, gpu: 0, ram: 0, monitor: 0 };
+        return e.pc;
+      }
+      function workstationBoost(e) {
+        let p = workstationOf(e);
+        return 1 + p.cpu * 0.03 + p.gpu * 0.026 + p.ram * 0.02 + p.monitor * 0.008;
+      }
+      function workstationQuality(e) {
+        let p = workstationOf(e);
+        return p.gpu * 0.55 + p.monitor * 0.3 + p.ram * 0.12;
+      }
+      function workstationCost(e, next) {
+        let p = workstationOf(e);
+        return round(sum(pcParts, (part) => part.prices[next[part.key]] - part.prices[p[part.key]]) * workCount(e) * inflation() * Math.sqrt(scale()));
+      }
+      function workstationLabel(e) {
+        let p = workstationOf(e);
+        return "CPU " + p.cpu + " • GPU " + p.gpu + " • RAM " + p.ram + " • شاشة " + p.monitor;
+      }
+      function workstationCanUpgrade(e) {
+        let p = workstationOf(e);
+        return pcParts.some((part) => p[part.key] < 3 && year() >= part.unlock[p[part.key] + 1]);
+      }
+      function engineCanModuleUpgrade(en) {
+        return !!en?.own && engineModules.some((m) => (en.modules?.[m.key] || 0) < 3 && !S.jobs.some((j) => j.type === "engineModule" && j.engineId === en.id && j.module === m.key));
+      }
+      function engineModuleSpeed(en) {
+        return 1 + ((en?.modules?.tools || 0) * 0.025);
+      }
+      function engineModuleQuality(en, phase) {
+        if (!en) return 0;
+        return sum(engineModules, (m) => m.phases.includes(phase) ? (en.modules?.[m.key] || 0) * m.quality : 0);
+      }
       phases.push(...list("اختبار الأجهزة|دمج المحتوى|اختبار الجمهور|اعتماد المنصات|التوزيع|الإطلاق التجاري"));
       phases[11] = "نسخة مرشحة";
       special.push([10, 6], [1, 3], [9, 6], [0, 11], [7, 8], [8, 7]);
@@ -2507,6 +2598,7 @@
         labelRole = (e) => roles[e.role] + (e.count > 1 ? " × " + e.count : ""),
         regionalTax = () => cap(localTax[S.hq] + S.tax - 15, 3, 42),
         initWorker = (e) => {
+          e.pc ||= { cpu: 0, gpu: 0, ram: 0, monitor: 0 };
           if (e.birth !== undefined) return;
           e.birth = S.t - 48 * (e.founder ? 25 : 20 + int(23));
           e.until = S.t + 96 + int(48);
@@ -3839,7 +3931,7 @@
           coverStart() +
           "</div>" +
           card(
-            row("<h1>أسّس شركتك</h1>", tag("يناير 1980")) +
+            row("<h1>أسّس شركتك</h1>", tag("يناير 1980 • V4")) +
               p("مرآب صغير، جهاز واحد، وفرصة لبناء إمبراطورية ألعاب.") +
               (a ? btn("متابعة " + esc(a.company) + " • " + date(a.t), "resume", "primary full") : "") +
               form(
@@ -3860,7 +3952,7 @@
               ) +
               actions(
                 m ? btn("الحفظ اليدوي", "load", "ghost") : "",
-                btn("استيراد حفظ ١ أو ٢", "import", "ghost"),
+                btn("استيراد حفظ V1–V3", "import", "ghost"),
                 btn("لصق نسخة", "pasteSave", "ghost"),
                 localSave() ? btn("نقل الحفظ السابق", "legacy", "ghost") : "",
               ),
@@ -4227,8 +4319,9 @@
                   "</span><div>" +
                   h(esc(e.name)) +
                   p(roles[e.role] + " • " + esc(find(S.branches, e.b).name)) +
+                  p(workstationLabel(e)) +
                   "</div></div>",
-                btn("إدارة", "person:" + e.id, "small"),
+                actions(btn("إدارة", "person:" + e.id, "small"), btn("محطة العمل", "workstation:" + e.id, "small", !!e.job || !workstationCanUpgrade(e))),
               ) +
                 row(
                   p("مهارة " + round(e.skill) + " • معنويات " + round(e.mood)),
@@ -4244,6 +4337,7 @@
         sheet(
           e.name,
           workerPanel(e) +
+            box(h("محطة العمل") + p(workstationLabel(e) + " • أداء " + round((workstationBoost(e) - 1) * 100) + "%") + btn("تخصيص وترقية الجهاز", "workstation:" + e.id, "full", !!e.job || !workstationCanUpgrade(e))) +
             p(
               labelRole(e) +
                 " • " +
@@ -4274,6 +4368,8 @@
           cost = round(rents[n] * 50 * scale()),
           next = rents[n + 1] * 10;
         return (
+          officeView() +
+          workstationsView() +
           businessDistrict() +
           card(
             head(esc(S.company), tag(styles[S.style])) +
@@ -4287,6 +4383,10 @@
               btn(S.owned ? "بيع المقر " + money(cost * 0.7) : "شراء المقر " + money(cost), "property", "full") +
               p("الملكية تخفّض مصروف المقر 84٪. عند الانتقال يُباع العقار المملوك مقابل 70٪."),
           ) +
+          head("مشهد المقرات") +
+          '<div class="office-branches">' +
+          map(S.branches, (b) => btn(esc(b.name) + " • " + persons(S.staff.filter((e) => e.b === b.id)), "officeBranch:" + b.id, "small " + ((S.officeView?.branch || 0) === b.id ? "sel" : ""))) +
+          "</div>" +
           head("الاستوديوهات", btn("فرع جديد", "branch", "small")) +
           map(S.branches, (b) =>
             card(
@@ -4365,22 +4465,77 @@
       function engines() {
         return (
           actions(btn("تطوير محرك", "engine", "primary"), btn("محرك خارجي", "external")) +
-          p("يحتاج المحرك لمبرمج أو باحث. طوّر مستوى المحرك لمواكبة الجيل الحالي • " + (1 + era() * 2)) +
+          p("مستوى المحرك يحدد توافقه مع أجيال الأجهزة، ووحداته المتخصصة ترفع جودة الرسوم والفيزياء والشبكات وسرعة أدوات الإنتاج.") +
           map(S.engines, (e) =>
             card(
               row(h(esc(e.name)), tag("مستوى " + e.level)) +
                 p(e.own ? "عائد الترخيص " + amt(e.income) : "نسبة المبيعات " + pct(e.fee * 100)) +
                 (e.own
-                  ? actions(
-                      btn("تحسين", "improve:" + e.id),
-                      btn(e.open ? "أوقف الترخيص" : "بع التراخيص", "open:" + e.id),
+                  ? box(
+                      h("وحدات المحرك") +
+                        map(engineModules, (m) => row(m.name, tag("مستوى " + (e.modules?.[m.key] || 0)))) +
+                        actions(
+                          btn("تحسين المستوى الأساسي", "improve:" + e.id),
+                          btn("تطوير وحدة متخصصة", "engineModule:" + e.id, "primary", !engineCanModuleUpgrade(e)),
+                          btn(e.open ? "أوقف الترخيص" : "بع التراخيص", "open:" + e.id),
+                        ),
                     )
-                  : ""),
+                  : tag("محرك خارجي • وحدات التطوير غير قابلة للتعديل")),
             ),
           )
         );
       }
 
+      function workstationForm(e) {
+        ensure(e && !e.job, "أنه المشروع الحالي قبل ترقية محطة العمل");
+        let pc = workstationOf(e);
+        ensure(workstationCanUpgrade(e), "ستتوفر ترقيات جديدة لمحطات العمل مع تقدم السنوات");
+        sheet(
+          "تجهيز محطة العمل • " + esc(e.name),
+          form(
+            "workstation:" + e.id,
+            p("تُجهّز كل أجهزة المجموعة دفعة واحدة. عدد المحطات " + workCount(e) + " • " + workstationLabel(e)) +
+              map(pcParts, (part) => {
+                let choices = part.names.map((name, level) => [level, name + " • " + money(part.prices[level])]).filter(([level]) => level <= pc[part.key] || year() >= part.unlock[level]);
+                return sel(part.label, part.key, choices, pc[part.key]);
+              }) +
+              p("الترقية تُحسب كفرق السعر بين القطعة الحالية والجديدة، مضروبًا في عدد الموظفين والتضخم."),
+            "اعتماد شراء وترقية الأجهزة",
+          ),
+        );
+      }
+      function workstationsView() {
+        let upgraded = persons(S.staff.filter((e) => Object.values(workstationOf(e)).some((v) => v > 0)));
+        return card(
+          head("محطات العمل والتجهيزات", tag(crew() + " محطة مطلوبة")) +
+            grid(stat("أجهزة مطوّرة", upgraded), stat("إجمالي الاستثمار", amt(S.workstations?.invested || 0))) +
+            p("تجهيز كل موظف مرتبط بمكتبه وفرعه. المعالج والذاكرة يسرّعان التطوير، وكرت الشاشة والشاشة يرفعان جودة مراحل الإنتاج.") +
+            map(S.staff, (e) =>
+              box(
+                row(h(esc(e.name) + (workCount(e) > 1 ? " × " + workCount(e) : "")), tag("محطة عمل")) +
+                  p(roles[e.role] + " • " + esc(find(S.branches, e.b)?.name || "")) +
+                  p(workstationLabel(e) + " • تعزيز السرعة " + round((workstationBoost(e) - 1) * 100) + "%") +
+                  btn(e.job ? "مشغول بمشروع" : workstationCanUpgrade(e) ? "تخصيص وترقية" : "ترقيات لاحقًا", "workstation:" + e.id, "small", !!e.job || !workstationCanUpgrade(e)),
+              ),
+            ),
+        );
+      }
+      function engineModuleForm(en) {
+        ensure(en && en.own, "يمكن تطوير المحركات الداخلية فقط");
+        let a = free().filter((e) => [0, 11].includes(core(e)));
+        ensure(a.length, "تحتاج مبرمجًا أو باحثًا متاحًا");
+        let options = engineModules.filter((m) => (en.modules?.[m.key] || 0) < 3 && !S.jobs.some((j) => j.type === "engineModule" && j.engineId === en.id && j.module === m.key)).map((m) => [m.key, m.name + " • المستوى " + (en.modules?.[m.key] || 0) + " ← " + ((en.modules?.[m.key] || 0) + 1)]);
+        ensure(options.length, "وصلت جميع وحدات المحرك إلى المستوى الأقصى");
+        sheet(
+          "تطوير وحدة محرك • " + esc(en.name),
+          form(
+            "engineModule:" + en.id,
+            sel("الوحدة المتخصصة", "module", options) + staffSelect(a) +
+              p("أدوات الإنتاج ترفع سرعة جميع مراحل التطوير، والوحدات الأخرى تحسن مراحلها المتخصصة."),
+            "بدء تطوير الوحدة",
+          ),
+        );
+      }
       function devicesView() {
         return (
           card(
@@ -4702,7 +4857,7 @@
               h(esc(S.company)) +
               "<small>" +
               offices[S.office] +
-              " • " +
+              " • V4 • " +
               crew() +
               " موظف</small></div></div>",
             '<div class="balance">' + cash(S.cash) + '<small style="display:block">الرصيد المتاح</small></div>',
@@ -4736,7 +4891,7 @@
             ),
           ) +
           "</nav>";
-        if (page === "home" && S.showOffice) studio();
+        if ((page === "home" || page === "office") && S.showOffice) studio();
       }
       function prompts() {
         if (S.over) {
@@ -4857,7 +5012,7 @@
       function loadState(d) {
         ensure(d, "لا توجد نسخة سليمة");
         stop();
-        S = d;
+        S = migrateV4(setup2(d));
         page = "home";
         scrollTo(0, 0);
         sync();
@@ -5036,6 +5191,33 @@
             });
           case "viewMode":
             return change(() => (S.showOffice = !S.showOffice));
+          case "workstation":
+            return workstationForm(e);
+          case "engineModule":
+            return engineModuleForm(en);
+          case "officeZoomIn":
+            return change(() => { S.officeView.zoom = cap(round((S.officeView.zoom + 0.2) * 10) / 10, 1, 2.4); });
+          case "officeZoomOut":
+            return change(() => { S.officeView.zoom = cap(round((S.officeView.zoom - 0.2) * 10) / 10, 1, 2.4); });
+          case "officePanLeft":
+            return change(() => { S.officeView.panX = cap(S.officeView.panX - 1, -3, 3); });
+          case "officePanRight":
+            return change(() => { S.officeView.panX = cap(S.officeView.panX + 1, -3, 3); });
+          case "officePanUp":
+            return change(() => { S.officeView.panY = cap(S.officeView.panY - 1, -3, 3); });
+          case "officePanDown":
+            return change(() => { S.officeView.panY = cap(S.officeView.panY + 1, -3, 3); });
+          case "officeReset":
+            return change(() => Object.assign(S.officeView, { zoom: 1, panX: 0, panY: 0, floor: 0 }));
+          case "officeFloorUp":
+          case "officeFloorDown":
+            return change(() => {
+              let b = find(S.branches, S.officeView.branch) || S.branches[0];
+              let floors = Math.max(1, Math.ceil(persons(S.staff.filter((e) => e.b === b.id)) / 24));
+              S.officeView.floor = cap(S.officeView.floor + (k === "officeFloorUp" ? 1 : -1), 0, floors - 1);
+            });
+          case "officeBranch":
+            return change(() => { S.officeView.branch = find(S.branches, i) ? i : 0; S.officeView.floor = 0; S.officeView.panX = 0; S.officeView.panY = 0; });
           case "lighting":
             return change(() => (S.daylight = (S.daylight + 1) % 3));
           case "autoPay":
@@ -5603,12 +5785,40 @@
             page = "home";
             break;
           }
+          case "engineModule": {
+            let engine = find(S.engines, i), module = engineModules.find((m) => m.key === o.module);
+            ensure(engine && engine.own && module, "اختر محركًا ووحدة صالحة");
+            ensure(!S.jobs.some((j) => j.type === "engineModule" && j.engineId === engine.id && j.module === module.key), "هذه الوحدة قيد التطوير بالفعل");
+            let level = engine.modules?.[module.key] || 0;
+            ensure(level < 3, "وصلت الوحدة إلى المستوى الأقصى");
+            let cost = round(3200 * (level + 1) ** 1.35 * inflation() * Math.sqrt(scale()));
+            task("engineModule", engine.name + " • " + module.name, cost, 6 + level * 4, e, { engineId: engine.id, module: module.key });
+            page = "chip";
+            break;
+          }
+          case "workstation": {
+            let w = find(S.staff, i);
+            ensure(w && !w.job, "أنه المشروع قبل ترقية محطة العمل");
+            let before = workstationOf(w), next = {};
+            for (let part of pcParts) {
+              next[part.key] = Number(o[part.key]);
+              ensure(Number.isInteger(next[part.key]) && next[part.key] >= before[part.key] && next[part.key] < 4, "لا يمكن تخفيض القطع أو اختيار مستوى غير صالح");
+              ensure(year() >= part.unlock[next[part.key]], "هذه القطعة لم تتوفر في هذا العام بعد");
+            }
+            let cost = workstationCost(w, next);
+            ensure(cost > 0, "اختر ترقية واحدة على الأقل");
+            pay(cost, "ترقية محطات العمل");
+            w.pc = next;
+            S.workstations.invested = (S.workstations.invested || 0) + cost;
+            S.workstations.upgrades = (S.workstations.upgrades || 0) + workCount(w);
+            break;
+          }
           case "external": {
             let a = find(S.ai, o.vendor),
               cost = +o.type ? 9000 * a.eng : 1000;
             pay(cost, "محرك خارجي");
             a.cash += cost;
-            S.engines.push({ id: id(), name: a.name, level: a.eng, own: false, fee: +o.type ? 0 : 0.07 });
+            S.engines.push({ id: id(), name: a.name, level: a.eng, own: false, fee: +o.type ? 0 : 0.07, modules: { render: 0, physics: 0, tools: 0, network: 0 } });
             break;
           }
           case "hardware":
@@ -5689,7 +5899,7 @@
         if (S) save();
       });
       // مرسم البكسل • يعمل دون ملفات خارجية
-      function studio() {
+      function studioV3() {
         let canvas = $("art");
         if (!canvas || !S) return;
         canvas.width = 320;
@@ -5829,17 +6039,155 @@
           r(x + 12, 124, 3, 2, ink);
         }
       }
+      function officeRoster(branchId, floor = 0) {
+        let out = [], skip = Math.max(0, floor) * 24;
+        for (let e of S.staff.filter((x) => x.b === branchId)) {
+          let n = workCount(e);
+          if (skip >= n) { skip -= n; continue; }
+          n -= skip; skip = 0;
+          for (let i = 0; i < Math.min(n, 24 - out.length); i++) out.push(e);
+          if (out.length >= 24) break;
+        }
+        return out;
+      }
+      // V4 pixel-art office: detailed room, role-aware staff sprites and floor-based crowd rendering.
+      function studio() {
+        let canvas = $("art");
+        if (!canvas || !S) return;
+        canvas.width = 320;
+        canvas.height = 260;
+        let c = canvas.getContext("2d");
+        let view = S.officeView || (S.officeView = { zoom: 1, panX: 0, panY: 0, floor: 0, branch: 0 });
+        let branch = find(S.branches, view.branch) || S.branches[0];
+        let branchCount = persons(S.staff.filter((e) => e.b === branch.id));
+        let floors = Math.max(1, Math.ceil(branchCount / 24));
+        let floor = cap(Math.floor(view.floor || 0), 0, floors - 1);
+        view.floor = floor;
+        let people = officeRoster(branch.id, floor);
+        let frame = Date.now() / 1000;
+        let night = S.daylight === 2 || (S.daylight === 0 && S.t % 4 >= 2);
+        let ink = "#17172b", wood = "#98634e", trim = "#e8b68a";
+        let r = (x, y, w, h, color) => { c.fillStyle = color; c.fillRect(x | 0, y | 0, w | 0, h | 0); };
+        c.imageSmoothingEnabled = false;
+        let bg = c.createLinearGradient(0, 0, 0, 260);
+        bg.addColorStop(0, night ? "#202748" : "#8e9eb5");
+        bg.addColorStop(0.28, night ? "#42496a" : "#d8b9a0");
+        bg.addColorStop(1, night ? "#2b2947" : "#6c5360");
+        r(0, 0, 320, 260, bg);
+        for (let i = 0; i < 14; i++) {
+          let x = i * 24 - 5, h = 18 + ((i * 19) % 35), y = 54 - h;
+          r(x, y, 20, h, i % 2 ? "#353b5b" : "#414565");
+          for (let wy = y + 4; wy < 54; wy += 7)
+            for (let wx = x + 4; wx < x + 18; wx += 6)
+              r(wx, wy, 2, 3, night ? (i % 3 ? "#f6ce83" : "#8ee3db") : "#e9d4b5");
+        }
+        r(0, 0, 320, 8, ink);
+        r(0, 58, 320, 7, ink);
+        r(0, 65, 320, 3, "#d5a27f");
+        for (let x of [8, 84, 160, 236, 312]) {
+          r(x, 8, 4, 50, ink); r(x + 4, 8, 1, 50, "#d7b99a");
+        }
+        for (let x of [25, 112, 199, 286]) {
+          r(x, 8, 1, 8, ink); r(x + 25, 8, 1, 8, ink);
+          r(x - 3, 15, 32, 4, ink); r(x - 1, 18, 28, 2, night ? "#8de6df" : "#ffe0a1");
+          r(x + 2, 20, 22, 2, "#fff2d2");
+        }
+        r(0, 68, 320, 192, night ? "#51445c" : "#8a6c70");
+        r(0, 68, 320, 5, "#302b47");
+        for (let y = 76; y < 260; y += 14) {
+          r(0, y, 320, 1, "#ffffff13");
+          for (let x = ((y / 14) | 0) % 2 ? 0 : 16; x < 320; x += 32) r(x, y, 1, 14, "#241f3b55");
+        }
+        r(0, 254, 320, 6, "#27243c");
+        r(7, 72, 42, 3, ink); r(9, 76, 38, 13, "#493d59");
+        for (let i = 0; i < 6; i++) r(11 + i * 6, 78 + (i % 2), 4, 8, ["#e7b46f", "#73c6bd", "#a78bd1"][i % 3]);
+        function plant(x, y) {
+          r(x - 5, y, 18, 5, ink); r(x - 4, y - 9, 16, 9, "#a96d59");
+          r(x - 5, y - 10, 18, 3, "#e3a47a");
+          for (let i = 0; i < 7; i++) {
+            let xx = x - 4 + i * 3, hh = 8 + ((i * 7) % 11);
+            r(xx, y - 10 - hh, 3, hh, i % 2 ? "#347b65" : "#4a9a75");
+            r(xx, y - 10 - hh, 2, 3, "#8fca8b");
+          }
+        }
+        plant(4, 246); plant(299, 246);
+        // Server rack, acoustic wall panel and a lit planning board.
+        r(268, 72, 34, 39, ink); r(271, 75, 28, 33, "#35415d");
+        for (let n = 0; n < 4; n++) { r(274, 78 + n * 7, 22, 5, "#202b43"); r(277, 80 + n * 7, 3, 1, "#8be6d5"); r(283, 80 + n * 7, 8, 1, n % 2 ? "#9b8be8" : "#e6b875"); }
+        r(57, 72, 48, 3, ink); r(59, 75, 44, 18, "#e5d8bb");
+        r(64, 79, 13, 2, "#6d91a6"); r(64, 84, 28, 2, "#b17d6c"); r(64, 88, 20, 2, "#7a9d87");
+        r(118, 69, 82, 3, "#332940"); r(121, 72, 76, 12, "#76516a");
+        r(126, 74, 66, 7, "#b47d70"); r(154, 73, 9, 3, "#e6c18b");
+        for (let x of [124, 190]) { r(x, 84, 4, 8, ink); r(x - 3, 91, 10, 3, "#4d3c57"); }
+        function desk(x, y, e, i) {
+          let busy = !!e.job, resting = e.rest > S.t, pc = workstationOf(e);
+          let shirt = ["#8d79c7", "#429b9d", "#c47764", "#d2a24f", "#5f82b8", "#b16e9a", "#6eaa83", "#b5a16b", "#6d86a8", "#c18c68", "#8c78a6", "#6d9c9c"][e.role % 12];
+          let skin = ["#efbd94", "#b97962", "#d99576", "#e6aa83", "#9c6756"][i % 5];
+          let hair = ["#242238", "#6e3e48", "#49334f", "#986247", "#302c3e"][i % 5];
+          let glow = resting ? "#8b8fa8" : busy ? "#7af0d4" : "#f1c778";
+          r(x + 14, y + 14, 18, 15, "#28243c"); r(x + 17, y + 17, 12, 10, "#65516a");
+          r(x + 20, y + 26, 5, 4, ink);
+          r(x + 18, y + 9, 15, 16, ink); r(x + 19, y + 10, 13, 13, shirt);
+          r(x + 24, y + 7, 5, 4, skin);
+          r(x + 21, y - 3, 13, 12, ink); r(x + 22, y - 2, 11, 10, skin);
+          r(x + 21, y - 4, 13, 5, hair); r(x + 20, y - 1, 3, 6, hair);
+          r(x + 29, y + 1, 2, 2, ink);
+          let typing = busy && Math.floor(frame * 4 + i) % 2;
+          r(x + 14, y + 12 + (typing ? 1 : 0), 7, 3, skin);
+          r(x + 31, y + 12 + (typing ? 0 : 1), 7, 3, skin);
+          r(x + 4, y + 14, 42, 4, ink); r(x + 5, y + 13, 40, 3, wood); r(x + 6, y + 13, 38, 1, trim);
+          let screen = ["#29354b", "#29445b", "#28576a", "#3b557b"][pc.gpu];
+          r(x + 10, y - 9, 21 + pc.monitor, 19, ink); r(x + 12, y - 7, 17 + pc.monitor, 14, screen);
+          r(x + 13, y - 6, 15, 2, busy ? "#8af0d6" : pc.gpu > 1 ? "#a78be8" : "#e8c58e");
+          for (let z = 0; z < 4; z++) r(x + 13, y - 2 + z * 3, 4 + ((i + z + pc.ram) % 9), 1, z % 2 ? "#6aa8bd" : "#9b8bd1");
+          r(x + 19, y + 10, 4, 3, ink); r(x + 13, y + 18, 17, 2, "#b7a3a0");
+          r(x + 36, y + 2, 7, 13, ink); r(x + 37, y + 3, 5, 11, ["#34364a", "#31516a", "#4a4775", "#59436e"][pc.gpu]);
+          r(x + 38, y + 5, 3, 2, ["#777f91", "#63d7cc", "#8be5da", "#f2b86d"][pc.gpu]);
+          r(x + 38, y + 10, 3, 2, pc.cpu > 1 ? "#f4c36f" : "#7d8ca8");
+          r(x + 35, y - 8, 4, 4, glow); r(x + 37, y - 12, 2, 3, ink);
+          if (resting) r(x + 36, y - 7, 2, 2, "#b8c1d9");
+        }
+        for (let i = 0; i < people.length; i++) {
+          let col = i % 6, row = Math.floor(i / 6);
+          desk(4 + col * 52, 82 + row * 43, people[i], i + floor * 24);
+        }
+        for (let i = 0; i < 16; i++) r((i * 37 + 9) % 320, 69 + ((i * 17) % 183), 1, 1, i % 3 ? "#f8d9a055" : "#8df2db66");
+        canvas.style.transform = "translate(" + (view.panX * 8) + "%," + (view.panY * 8) + "%) scale(" + view.zoom + ")";
+        canvas.onclick = (ev) => {
+          let rect = canvas.getBoundingClientRect();
+          let x = (ev.clientX - rect.left) * 320 / rect.width;
+          let y = (ev.clientY - rect.top) * 260 / rect.height;
+          let col = Math.floor(x / 53), row = Math.floor((y - 64) / 43);
+          if (col >= 0 && col < 6 && row >= 0 && row < 4) {
+            let e = people[row * 6 + col];
+            if (e) person(e);
+          }
+        };
+      }
       setInterval(() => {
-        if (!document.hidden && S && S.showOffice && page === "home" && !modal && $("art")) studio();
+        if (!document.hidden && S && S.showOffice && (page === "home" || page === "office") && !modal && $("art")) studio();
       }, 350);
       function officeView() {
+        let view = S.officeView || (S.officeView = { zoom: 1, panX: 0, panY: 0, floor: 0, branch: 0 });
+        let branch = find(S.branches, view.branch) || S.branches[0];
+        let count = persons(S.staff.filter((e) => e.b === branch.id));
+        let floors = Math.max(1, Math.ceil(count / 24));
+        let floor = cap(view.floor || 0, 0, floors - 1);
         return S.showOffice
-          ? '<div class="studio"><canvas id="art"></canvas><div class="hud">' +
-              row(
-                "<b>" + offices[S.office] + " • " + places[S.hq] + "</b>",
-                btn("تغيير المشهد", "viewMode", "tiny"),
-              ) +
-              "</div></div>"
+          ? '<div class="studio"><canvas id="art" aria-label="مكتب بكسلي تفاعلي؛ اضغط على موظف لفتح ملفه"></canvas>' +
+              '<div class="studio-controls"><div class="row">' +
+              btn("−", "officeZoomOut", "tiny", view.zoom <= 1) +
+              btn("إعادة", "officeReset", "tiny") +
+              btn("+", "officeZoomIn", "tiny", view.zoom >= 2.4) +
+              '</div><div class="row">' +
+              btn("◀", "officePanLeft", "tiny", view.panX <= -3) +
+              btn("▲", "officePanUp", "tiny", view.panY <= -3) +
+              btn("▼", "officePanDown", "tiny", view.panY >= 3) +
+              btn("▶", "officePanRight", "tiny", view.panX >= 3) +
+              '</div></div><div class="hud">' +
+              row("<b>" + esc(branch.name) + " • " + places[S.hq] + "</b>", tag(count + " موظف • " + Math.round(view.zoom * 100) + "%")) +
+              row(btn("طابق سابق", "officeFloorDown", "tiny", floor <= 0), tag("الطابق " + (floor + 1) + " / " + floors), btn("طابق تالٍ", "officeFloorUp", "tiny", floor >= floors - 1)) +
+              '</div></div>'
           : box(row(esc(S.company), btn("عرض المكتب", "viewMode", "small")) + p(eras[era()] || "المستقبل"));
       }
       function cover(g) {
@@ -6308,7 +6656,7 @@
         ask("نقل " + esc(d.company) + " • " + date(d.t) + " إلى الحفظ الجديد؟", () => loadState(d));
       }
       function coverStart() {
-        return '<div class="hero"><span>الإصدار الثالث</span><b>إمبراطورية<br>الألعاب</b></div>';
+        return '<div class="hero"><span>الإصدار الرابع</span><b>إمبراطورية<br>الألعاب</b></div>';
       }
 
       function clipboardSave() {
@@ -6412,6 +6760,6 @@
 
       welcome();
     </script>
-    <!-- Game Studio V3 lock-system validation -->
+    <!-- Game Studio V4: V3 save migration + expanded pixel office validation -->
 </body>
 </html>
