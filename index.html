@@ -6666,7 +6666,8 @@
         let f = document.querySelector('[data-f="hardware"]');
         if (!f) return;
         let o = Object.fromEntries(new FormData(f)),
-          a = deviceSpec(o);
+          a = deviceSpec(o),
+          overLimit = a.level > deviceLevelLimit();
         $("unit").innerHTML =
           row("التطوير والتسويق", amt(a.base)) +
           row("تكلفة الوحدة", amt(a.unit)) +
@@ -6678,8 +6679,13 @@
               " • الحد المفتوح بالأبحاث والسنة " + deviceLevelLimit() +
               " • المدة " +
               (26 + 2 * a.level) +
-              " أسبوعًا. المستوى الأعلى يحتاج بحث الأجهزة. بيع الأجهزة دون التكلفة قد يسبب خسائر كبيرة.",
-          );
+              " أسبوعًا. المستوى النهائي يتأثر بنظام التشغيل والقطع المختارة.",
+          ) +
+          (overLimit
+            ? '<small class="lockHint">🔒 يتجاوز حد البحث. خفّض العتاد أو القطع، أو أكمل بحث الأجهزة إلى المستوى ' + deviceResearchRequired(a.level) + '.</small>'
+            : '<small class="compatibleHint">✓ متوافق مع الأبحاث الحالية.</small>');
+        let submitButton = f.querySelector("button.primary");
+        if (submitButton) submitButton.disabled = overLimit;
       }
       function jobControl(j) {
         return j.type === "game"
