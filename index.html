@@ -2485,6 +2485,39 @@
         persons = (a) => sum(a, workCount),
         crew = () => persons(S.staff),
         wages = (e) => e.pay * workCount(e);
+      const staffDepartments = [
+        { id: 0, name: "البرمجة والمحركات والأجهزة", roles: [0, 10, 11, 16, 18, 23, 25, 31, 32] },
+        { id: 1, name: "تصميم الألعاب وتجربة اللعب", roles: [1, 12, 14, 28, 33] },
+        { id: 2, name: "الفن والرسوم والتحريك", roles: [2, 3, 13, 20, 24, 26, 34] },
+        { id: 3, name: "الصوت والموسيقى", roles: [4, 15, 27] },
+        { id: 4, name: "الذكاء والجودة والتحليل", roles: [5, 6, 9, 17, 19, 22, 35] },
+        { id: 5, name: "الإدارة والتسويق والعلاقات", roles: [7, 8, 21, 29, 30] },
+      ];
+      function departmentStaff(dept, list = S.staff) {
+        return list.filter((e) => dept.roles.includes(e.role));
+      }
+      function roleStaff(role, list = S.staff) {
+        return list.filter((e) => e.role === role);
+      }
+      function departmentHeadcount(dept, list = S.staff) {
+        return persons(departmentStaff(dept, list));
+      }
+      function roleHeadcount(role, list = S.staff) {
+        return persons(roleStaff(role, list));
+      }
+      function employeeScore(e) {
+        return round([e.skill, e.speed, e.art, e.eff].reduce((n, v) => n + Number(v || 0), 0) / 4);
+      }
+      function employeeLevel(e) {
+        let score = employeeScore(e);
+        return score >= 90 ? 5 : score >= 80 ? 4 : score >= 68 ? 3 : score >= 55 ? 2 : 1;
+      }
+      function employeeLevelName(e) {
+        return ["", "مبتدئ", "مساعد", "متوسط", "خبير", "نخبة"][employeeLevel(e)];
+      }
+      function employeeLevelTag(e) {
+        return tag("المستوى " + employeeLevel(e) + " • " + employeeLevelName(e));
+      }
       const pcParts = [
           { key: "cpu", label: "المعالج CPU", names: ["أساسي", "متوسط", "احترافي", "محطة عمل"], prices: [0, 1500, 4300, 10800], unlock: [1980, 1985, 1993, 2004] },
           { key: "gpu", label: "كرت الشاشة GPU", names: ["مدمج", "Gaming", "احترافي", "Render Pro"], prices: [0, 1700, 4900, 12400], unlock: [1980, 1987, 1997, 2007] },
@@ -2756,6 +2789,23 @@
           e.pay = round(((e.pay * wealth[S.hq] * inflation()) / Math.sqrt(scale())) * (0.95 + (i % 4) * 0.06));
           return e;
         });
+      }
+      function eliteIntake() {
+        S.pool = (S.pool || []).filter((e) => !e.eliteCandidate);
+        for (let i = 0; i < roles.length; i++) {
+          let e = worker(i);
+          initWorker(e);
+          e.skill = 84 + int(15);
+          e.speed = 82 + int(17);
+          e.art = 80 + int(19);
+          e.eff = 82 + int(17);
+          e.potential = 4 + int(2);
+          e.star = true;
+          e.eliteCandidate = true;
+          e.past = "استقطاب نخبة";
+          e.pay = round((240 + e.skill * 9) * wealth[S.hq] * inflation() / Math.sqrt(scale()) * (1.38 + (i % 3) * 0.08));
+          S.pool.push(e);
+        }
       }
       function club(e) {
         return e.job ? find(S.jobs, e.job)?.name || "" : e.rest > S.t ? "إجازة" : "متاح";
@@ -4339,42 +4389,58 @@
             (!find(S.ips, g.ip).sold ? btn("إصدار من السلسلة", "series:" + g.ip, "primary") : ""),
         );
       }
+      function employeeCard(e) {
+        return box(
+          row(h(esc(e.name) + (workCount(e) > 1 ? " × " + workCount(e) : "")), employeeLevelTag(e)) +
+            p(roles[e.role] + " • " + esc(find(S.branches, e.b)?.name || "الاستوديو الأم")) +
+            p("مهارة " + round(e.skill) + " • سرعة " + round(e.speed) + " • إبداع " + round(e.art) + " • كفاءة " + round(e.eff)) +
+            row(p("الحالة • " + esc(club(e))), amt(wages(e))) +
+            bar(e.mood, e.mood < 50) +
+            actions(
+              btn("إدارة", "person:" + e.id, "small"),
+              btn("محطة العمل", "workstation:" + e.id, "small", !!e.job || !workstationCanUpgrade(e)),
+            ),
+        );
+      }
       function people() {
+        let vacantRoles = staffDepartments.reduce((n, d) => n + d.roles.filter((role) => roleHeadcount(role) === 0).length, 0);
         return (
           card(
             row(
               stat("الفريق", crew() + " / " + capacity()),
-              stat("الرواتب", amt(salary())),
+              stat("الرواتب الشهرية", amt(salary())),
               stat("متاح", persons(free()), "mint"),
-            ) + actions(btn("توظيف", "hire", "primary"), go("office", "الفروع والمقر")),
+            ) +
+              row(stat("الأقسام", staffDepartments.length), stat("التخصصات الشاغرة", vacantRoles, vacantRoles ? "gold" : "mint")) +
+              actions(btn("سوق التوظيف", "hire", "primary"), go("office", "الفروع والمقر")),
           ) +
-          map(S.staff, (e) =>
-            card(
-              row(
-                '<div class="row"><span class="avatar">' +
-                  esc(e.name[0]) +
-                  "</span><div>" +
-                  h(esc(e.name)) +
-                  p(roles[e.role] + " • " + esc(find(S.branches, e.b).name)) +
-                  p(workstationLabel(e)) +
-                  "</div></div>",
-                actions(btn("إدارة", "person:" + e.id, "small"), btn("محطة العمل", "workstation:" + e.id, "small", !!e.job || !workstationCanUpgrade(e))),
-              ) +
-                row(
-                  p("مهارة " + round(e.skill) + " • معنويات " + round(e.mood)),
-                  tag(esc(club(e))),
-                  amt(wages(e)),
-                ) +
-                bar(e.mood, e.mood < 50),
-            ),
-          )
+          head("هيكل الفريق • اختر القسم لعرض موظفيه") +
+          map(staffDepartments, (dept) => {
+            let members = departmentStaff(dept), headcount = departmentHeadcount(dept);
+            let vacancies = dept.roles.filter((role) => roleHeadcount(role) === 0).length;
+            return detail(
+              dept.name + " • " + headcount + " موظف • " + vacancies + " شواغر",
+              map(dept.roles, (role) => {
+                let team = roleStaff(role);
+                return detail(
+                  roles[role] + " • " + roleHeadcount(role) + " موظف",
+                  team.length ? map(team, employeeCard) : p("0 موظف • هذا التخصص شاغر حاليًا.") +
+                    btn("توظيف هذا التخصص", "hireRole:" + role, "small"),
+                );
+              }) + btn("فتح سوق هذا القسم", "hireDept:" + dept.id, "full"),
+            );
+          })
         );
       }
       function person(e) {
         sheet(
           e.name,
           workerPanel(e) +
-            box(h("محطة العمل • " + workstationProfile(e).name) + p(workstationLabel(e) + " • أداء " + round((workstationBoost(e) - 1) * 100) + "% • توافق " + workstationFit(e) + "%") + p("الأولوية: " + workstationWeakest(e)) + actions(btn("توصية تلقائية • " + money(workstationAutoCost(e)), "workstationAuto:" + e.id, "full", !!e.job || workstationAutoCost(e) <= 0), btn("تخصيص يدوي", "workstation:" + e.id, "full", !!e.job || !workstationCanUpgrade(e)))) +
+            box(h("المستوى المهني • " + employeeLevel(e) + " / 5 • " + employeeLevelName(e)) + row("تقييم الموظف", tag(employeeScore(e) + " / 100")) + bar(employeeScore(e)) +
+              p("يرتفع المستوى مع نمو المهارة والسرعة والإبداع والكفاءة.") +
+              p("محطة العمل • " + workstationProfile(e).name + " • " + workstationLabel(e) + " • أداء " + round((workstationBoost(e) - 1) * 100) + "% • توافق " + workstationFit(e) + "%") +
+              p("الأولوية: " + workstationWeakest(e)) +
+              actions(btn("توصية تلقائية • " + money(workstationAutoCost(e)), "workstationAuto:" + e.id, "full", !!e.job || workstationAutoCost(e) <= 0), btn("تخصيص يدوي", "workstation:" + e.id, "full", !!e.job || !workstationCanUpgrade(e)))) +
             p(
               labelRole(e) +
                 " • " +
@@ -5476,20 +5542,17 @@
               g.users = cap(g.users + 4);
             }, "نُشر التحديث");
           case "hire":
-            return sheet(
-              "سوق التوظيف",
-              p("رسوم التوظيف تعادل راتب شهر. تتجدد القائمة كل 12 أسبوعًا.") +
-                btn("بحث جديد $400", "refresh") +
-                map(S.pool, (e) =>
-                  box(
-                    row(h(esc(e.name)), tag(roles[e.role])) +
-                      row(
-                        p("مهارة " + e.skill + " • سرعة " + e.speed + " • نمو " + e.potential),
-                        btn("توظيف " + money(e.pay), "recruit:" + e.id, "small"),
-                      ),
-                  ),
-                ),
-            );
+            return hiringMarket();
+          case "hireDept":
+            return hiringMarket(i, -1);
+          case "hireRole":
+            return hiringMarket(-1, i);
+          case "eliteHire":
+            return confirm("استقطاب مرشحين من النخبة لجميع التخصصات مقابل 3,500 دولار؟ ستكون الرواتب أعلى، لكن مستوياتهم المهنية ومهاراتهم مرتفعة.", () => {
+              pay(3500, "استقطاب نخبة");
+              eliteIntake();
+              log("وصلت دفعة استقطاب نخبة إلى سوق التوظيف.");
+            });
           case "refresh":
             pay(400, "توظيف");
             recruit();
@@ -6673,6 +6736,7 @@
           form(
             "hire2:" + e.id,
             h(labelRole(e)) +
+              row(employeeLevelTag(e), tag("تقييم " + employeeScore(e) + " / 100")) +
               p(
                 "العمر " +
                   yearAge(e) +
@@ -6680,7 +6744,9 @@
                   e.skill +
                   " • سرعة " +
                   e.speed +
-                  (e.star ? " • موهبة نادرة" : ""),
+                  " • إبداع " + e.art +
+                  " • كفاءة " + e.eff +
+                  (e.eliteCandidate ? " • مرشح نخبة براتب تنافسي" : e.star ? " • موهبة نادرة" : ""),
               ) +
               sel(
                 "العرض الشهري للفرد",
